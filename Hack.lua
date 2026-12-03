@@ -1,5 +1,5 @@
 -- ==========================================
--- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN (ALL 25 BUGS FIXED)
+-- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN (PATCHED & IMPROVED)
 -- ==========================================
 
 local Players = game:GetService("Players")
@@ -30,6 +30,13 @@ local function addConnection(key, conn)
     return conn
 end
 
+local function disconnectKey(key)
+    if activeConnections[key] then
+        pcall(function() activeConnections[key]:Disconnect() end)
+        activeConnections[key] = nil
+    end
+end
+
 local function addTask(key, t)
     if activeTasks[key] then
         pcall(function() task.cancel(activeTasks[key]) end)
@@ -38,7 +45,14 @@ local function addTask(key, t)
     return t
 end
 
--- Lưu trạng thái ban đầu của nhân vật và môi trường để khôi phục chuẩn xác
+local function cancelTaskKey(key)
+    if activeTasks[key] then
+        pcall(function() task.cancel(activeTasks[key]) end)
+        activeTasks[key] = nil
+    end
+end
+
+-- Lưu trạng thái ban đầu của môi trường để khôi phục chuẩn xác
 local originalLightingValues = {
     GlobalShadows = Lighting.GlobalShadows,
     FogEnd = Lighting.FogEnd,
@@ -48,15 +62,15 @@ local originalLightingValues = {
 }
 
 local function cleanupAll()
-    for _, conn in pairs(activeConnections) do
+    for key, conn in pairs(activeConnections) do
         pcall(function() conn:Disconnect() end)
+        activeConnections[key] = nil
     end
-    activeConnections = {}
 
-    for _, t in pairs(activeTasks) do
+    for key, t in pairs(activeTasks) do
         pcall(function() task.cancel(t) end)
+        activeTasks[key] = nil
     end
-    activeTasks = {}
 
     -- Khôi phục Lighting ban đầu
     pcall(function()
@@ -110,7 +124,6 @@ local noclipEnabled = false
 local invisibleEnabled = false
 local flyEnabled = false
 local infJumpEnabled = false
-local freezeRayEnabled = false
 local espEnabled = false
 local fpsEnabled = false
 local gravityEnabled = false
@@ -143,13 +156,9 @@ local jumpPower = 25
 local flySpeed = 100
 local customGravity = 196.2
 local coinName = "Coin"
-local freezeRadius = 150
 local autoPressRadius = 15
 local autoPressDelay = 0.1
-local FREEZE_COOLDOWN = 6
-local SHOT_DELAY = 1
 
-local selectedEspTarget = "Tất cả"
 local espColor = Color3.fromRGB(255, 0, 0)
 local currentThemeColor = Color3.fromRGB(35, 35, 45)
 local currentTextColor = Color3.fromRGB(255, 255, 255)
@@ -164,10 +173,10 @@ local translations = {
         title = "H HUB - RNG Fights",
         tabMain = "Main", tabRoll = "Auto Roll", tabEsp = "ESP", tabFixLag = "Fix Lag", tabMisc = "Settings", tabExperimental = "Exp",
         tpSpd = "TP Speed (s):", walkSpd = "Walk Speed:", flySpd = "Fly Speed:",
-        jumpSpd = "Jump Power:", gravSpd = "Gravity:", freezeRng = "Freeze Range:",
+        jumpSpd = "Jump Power:", gravSpd = "Gravity:",
         tpBtn = "Auto TP Coins", walkBtn = "Custom Speed", jumpBtn = "Custom Jump",
         flyBtn = "Fly Mode", gravBtn = "Custom Gravity", noclipBtn = "Noclip Pass-Wall",
-        invisBtn = "Invisibility", infJumpBtn = "Infinite Jump", freezeBtn = "Auto Freeze Ray",
+        invisBtn = "Invisibility", infJumpBtn = "Infinite Jump",
         autoEquipBtn = "Equip Items", godBtn = "⚡ God Mode Panel",
         espBtn = "ESP Wallhack", fpsBtn = "Display FPS",
         autoPressRadiusLabel = "Click Button Range:", autoPressDelayLabel = "Click Delay (s):",
@@ -176,33 +185,33 @@ local translations = {
         espColorLabel = "ESP Color:", boardColorLabel = "Board Background Color:",
         themeLabel = "UI Button Color:", textLabel = "UI Text Color:", langLabel = "Language:",
         rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF",
-        specBtnToggle = "👁️ Spectate Mode", cameraViewLabel = "Camera View Angle:",
+        specBtnToggle = "👁️ Spectate Mode",
         autoHopBtn = "Auto Server Hop (20m)", adminDetectBtn = "Anti-Admin Detector",
         autoRollBtn = "Auto Roll (Stop on Match)", rollOnceBtn = "Roll 1 Time", rollTargetLabel = "Selected: ",
-        specHeader = "Spectate Other Players", specClose = "Close Spectate", noOtherPlayers = "No other players found!",
+        specClose = "Close Spectate", noOtherPlayers = "No other players found!",
         selectorHeader = "Select Target Attacks", clearAllSelection = "Clear All Selection"
     },
     VI = {
         title = "H HUB - RNG Fights",
         tabMain = "Chính", tabRoll = "Quay Sức Mạnh", tabEsp = "Người chơi/ESP", tabFixLag = "Fix Lag", tabMisc = "Cài đặt", tabExperimental = "Thử nghiệm",
         tpSpd = "Tốc độ TP (giây):", walkSpd = "Tốc độ Đi bộ:", flySpd = "Tốc độ Bay:",
-        jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:", freezeRng = "Khoảng cách Freeze:",
+        jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:",
         tpBtn = "Auto TP Nhặt Xu", walkBtn = "Chỉnh Tốc Độ Đi", jumpBtn = "Chỉnh Độ Nhảy",
         flyBtn = "Chế Độ Bay", gravBtn = "Trọng Lực Tùy Chỉnh", noclipBtn = "Đi Xuyên Tường (Noclip)",
         invisBtn = "Tàng Hình Nhìn Thấy", infJumpBtn = "Nhảy Vô Hạn",
-        freezeBtn = "Tự Động Freeze Ray", autoEquipBtn = "Trang Bị Đồ",
-        godBtn = "⚡ Bảng God Mode (Bất Tử)", espBtn = "ESP Nhìn Xuyên Tường",
-        fpsBtn = "Hiển Thị FPS", autoPressRadiusLabel = "Bán kính Click Nút:",
-        autoPressDelayLabel = "Tốc độ Click Nút (s):", autoPressBtn = "Auto Click Nút",
-        fixLagBtn = "Siêu Giảm Lag (Max FPS)", hideMapBtn = "Ẩn Bản Đồ & Người Khác",
-        muteSoundsBtn = "Tắt Âm Thanh Game", espColorLabel = "Màu ESP Xuyên Tường:",
-        boardColorLabel = "Màu Bảng Điều Khiển:", themeLabel = "Màu Nút Giao Diện:",
-        textLabel = "Màu Chữ Giao Diện:", langLabel = "Ngôn ngữ / Language:",
-        rejoinBtn = "Vào Lại Server", serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT",
-        specBtnToggle = "👁️ Chế Độ Spectate", cameraViewLabel = "Chỉnh Góc Nhìn Camera:",
+        autoEquipBtn = "Trang Bị Đồ", godBtn = "⚡ Bảng God Mode (Bất Tử)",
+        espBtn = "ESP Nhìn Xuyên Tường", fpsBtn = "Hiển Thị FPS",
+        autoPressRadiusLabel = "Bán kính Click Nút:", autoPressDelayLabel = "Tốc độ Click Nút (s):",
+        autoPressBtn = "Auto Click Nút", fixLagBtn = "Siêu Giảm Lag (Max FPS)",
+        hideMapBtn = "Ẩn Bản Đồ & Người Khác", muteSoundsBtn = "Tắt Âm Thanh Game",
+        espColorLabel = "Màu ESP Xuyên Tường:", boardColorLabel = "Màu Bảng Điều Khiển:",
+        themeLabel = "Màu Nút Giao Diện:", textLabel = "Màu Chữ Giao Diện:",
+        langLabel = "Ngôn ngữ / Language:", rejoinBtn = "Vào Lại Server",
+        serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT",
+        specBtnToggle = "👁️ Chế Độ Spectate",
         autoHopBtn = "Tự Động Đổi Server (20p)", adminDetectBtn = "Phát Hiện Admin (Antiban)",
         autoRollBtn = "Auto Roll (Dừng Khi Trúng)", rollOnceBtn = "Quay 1 Lần", rollTargetLabel = "Đã chọn: ",
-        specHeader = "Theo Dõi Người Chơi Khác", specClose = "Đóng Spectate", noOtherPlayers = "Không có người chơi khác!",
+        specClose = "Đóng Spectate", noOtherPlayers = "Không có người chơi khác!",
         selectorHeader = "Chọn Nhiều Sức Mạnh Mục Tiêu", clearAllSelection = "Bỏ chọn tất cả"
     }
 }
@@ -327,9 +336,13 @@ Instance.new("UICorner", btnIgnore).CornerRadius = UDim.new(0, 6)
 local alertActiveAction = nil
 btnNow.MouseButton1Click:Connect(function()
     alertPopup.Visible = false
+    cancelTaskKey("AlertCountdownTask")
     if alertActiveAction then alertActiveAction() end
 end)
-btnIgnore.MouseButton1Click:Connect(function() alertPopup.Visible = false end)
+btnIgnore.MouseButton1Click:Connect(function()
+    alertPopup.Visible = false
+    cancelTaskKey("AlertCountdownTask")
+end)
 
 local function showAlertPopup(titleTextStr, descTextStr, actionCallback, countdownSec)
     alertTitle.Text = titleTextStr
@@ -348,6 +361,7 @@ local function showAlertPopup(titleTextStr, descTextStr, actionCallback, countdo
                 alertPopup.Visible = false
                 if alertActiveAction then alertActiveAction() end
             end
+            activeTasks["AlertCountdownTask"] = nil
         end))
     end
 end
@@ -392,63 +406,195 @@ addTask("AdminDetectLoop", task.spawn(function()
 end))
 
 -- ==========================================
--- LOGIC AUTO ROLL ĐA MỤC TIÊU
+-- LOGIC AUTO ROLL ĐA MỤC TIÊU (PATCHED)
 -- ==========================================
 
 local function hasSelectedAttack()
     local countSelected = 0
-    for _, v in pairs(selectedAttacksMap) do if v then countSelected += 1 end end
-    if countSelected == 0 then return false end
-
-    local function checkContainer(container)
-        if not container then return false end
-        for _, item in ipairs(container:GetChildren()) do
-            local itemName = item.Name
-            for targetName, isSelected in pairs(selectedAttacksMap) do
-                if isSelected and (itemName == targetName or itemName:lower():find(targetName:lower(), 1, true)) then
-                    return true
-                end
-            end
+    for _, selected in pairs(selectedAttacksMap) do
+        if selected then
+            countSelected += 1
         end
+    end
+
+    -- Không chọn mục tiêu thì quay tự do, chỉ dừng khi chết hoặc tắt thủ công.
+    if countSelected == 0 then
         return false
     end
 
-    if checkContainer(player:FindFirstChild("Backpack")) then return true end
-    if checkContainer(player.Character) then return true end
-    return false
+    local function checkContainer(container)
+        if not container then
+            return false
+        end
+
+        for _, item in ipairs(container:GetChildren()) do
+            local itemName = string.lower(item.Name)
+            for targetName, isSelected in pairs(selectedAttacksMap) do
+                if isSelected then
+                    local wantedName = string.lower(targetName)
+                    if itemName == wantedName or string.find(itemName, wantedName, 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    return checkContainer(player:FindFirstChildOfClass("Backpack"))
+        or checkContainer(player.Character)
 end
 
+-- Trả về true nếu RemoteEvent tồn tại và gửi yêu cầu thành công.
 local function fireGenerateAttackRandom()
-    pcall(function()
-        local args = { "Random" }
-        ReplicatedStorage:WaitForChild("EventsFolder"):WaitForChild("GenerateAttack"):FireServer(unpack(args))
+    local eventsFolder = ReplicatedStorage:FindFirstChild("EventsFolder")
+    local generateEvent = eventsFolder and eventsFolder:FindFirstChild("GenerateAttack")
+
+    if not generateEvent or not generateEvent:IsA("RemoteEvent") then
+        warn("[H HUB] Không tìm thấy RemoteEvent EventsFolder.GenerateAttack.")
+        return false
+    end
+
+    local ok, err = pcall(function()
+        generateEvent:FireServer("Random")
     end)
+
+    if not ok then
+        warn("[H HUB] Gửi yêu cầu Auto Roll thất bại: " .. tostring(err))
+        return false
+    end
+
+    return true
 end
 
 local autoRollRefreshUI = nil
+local autoRollGeneration = 0
+local autoRollDeathConnection = nil
+local autoRollRemovingConnection = nil
+local autoRollCharacter = nil
+
+local function disconnectAutoRollDeathSignals()
+    if autoRollDeathConnection then
+        autoRollDeathConnection:Disconnect()
+        autoRollDeathConnection = nil
+    end
+
+    if autoRollRemovingConnection then
+        autoRollRemovingConnection:Disconnect()
+        autoRollRemovingConnection = nil
+    end
+
+    autoRollCharacter = nil
+end
+
+local function stopAutoRoll()
+    -- Tăng mã phiên để mọi vòng lặp cũ tự thoát, kể cả khi đang chờ task.wait().
+    autoRollGeneration += 1
+    autoRollEnabled = false
+    activeTasks["AutoRollTask"] = nil
+    disconnectAutoRollDeathSignals()
+
+    if autoRollRefreshUI then
+        pcall(autoRollRefreshUI, false)
+    end
+end
 
 local function toggleAutoRoll(state)
-    autoRollEnabled = state
-    if autoRollRefreshUI then autoRollRefreshUI(state) end
-
-    if state then
-        addTask("AutoRollTask", task.spawn(function()
-            while autoRollEnabled do
-                pcall(function()
-                    if hasSelectedAttack() then
-                        autoRollEnabled = false
-                        if autoRollRefreshUI then autoRollRefreshUI(false) end
-                        return
-                    end
-                    fireGenerateAttackRandom()
-                end)
-                task.wait(0.45)
-            end
-            activeTasks["AutoRollTask"] = nil
-        end))
-    else
-        activeTasks["AutoRollTask"] = nil
+    if not state then
+        stopAutoRoll()
+        return
     end
+
+    -- Dừng phiên trước để không tạo hai vòng Auto Roll chạy chồng nhau.
+    stopAutoRoll()
+
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    -- Không cho bật Auto Roll khi chưa có nhân vật sống.
+    if not character or not humanoid or humanoid.Health <= 0 then
+        autoRollEnabled = false
+        if autoRollRefreshUI then
+            pcall(autoRollRefreshUI, false)
+        end
+        warn("[H HUB] Auto Roll chưa bật: nhân vật chưa xuất hiện hoặc đã chết.")
+        return
+    end
+
+    autoRollGeneration += 1
+    local thisGeneration = autoRollGeneration
+    autoRollCharacter = character
+    autoRollEnabled = true
+
+    if autoRollRefreshUI then
+        pcall(autoRollRefreshUI, true)
+    end
+
+    -- Dừng ngay khi Humanoid chết.
+    autoRollDeathConnection = humanoid.Died:Connect(function()
+        if autoRollGeneration == thisGeneration then
+            stopAutoRoll()
+            warn("[H HUB] Auto Roll đã tự dừng vì nhân vật chết.")
+        end
+    end)
+
+    -- Cũng dừng nếu nhân vật bị gỡ khỏi Workspace / bắt đầu respawn.
+    autoRollRemovingConnection = player.CharacterRemoving:Connect(function(removingCharacter)
+        if removingCharacter == character and autoRollGeneration == thisGeneration then
+            stopAutoRoll()
+        end
+    end)
+
+    local worker = task.spawn(function()
+        -- Nhường một nhịp để worker được lưu vào activeTasks trước khi chạy logic.
+        task.wait()
+
+        while autoRollEnabled and autoRollGeneration == thisGeneration do
+            -- Kiểm tra sống trước MỖI lần gửi yêu cầu.
+            if player.Character ~= character or not character.Parent or humanoid.Health <= 0 then
+                if autoRollGeneration == thisGeneration then
+                    stopAutoRoll()
+                end
+                return
+            end
+
+            local foundTarget = false
+            local checkOK, checkResult = pcall(hasSelectedAttack)
+            if checkOK then
+                foundTarget = checkResult
+            else
+                warn("[H HUB] Lỗi kiểm tra sức mạnh: " .. tostring(checkResult))
+                stopAutoRoll()
+                return
+            end
+
+            if foundTarget then
+                stopAutoRoll()
+                return
+            end
+
+            -- Kiểm tra mã phiên và máu lần nữa ngay trước khi gửi.
+            if not autoRollEnabled
+                or autoRollGeneration ~= thisGeneration
+                or player.Character ~= character
+                or humanoid.Health <= 0 then
+                if autoRollGeneration == thisGeneration then
+                    stopAutoRoll()
+                end
+                return
+            end
+
+            if not fireGenerateAttackRandom() then
+                stopAutoRoll()
+                return
+            end
+
+            task.wait(0.45)
+        end
+    end)
+
+    activeTasks["AutoRollTask"] = worker
 end
 
 -- Các tính năng phụ trợ
@@ -456,7 +602,7 @@ local allEquipItems = {"PieThrow","SmallPotion","GiantPotion","GhostPotion","Hea
 local function equipItemsOnce()
     task.spawn(function()
         local equipEvent = ReplicatedStorage:FindFirstChild("Equip")
-        if not equipEvent then return end
+        if not equipEvent or not equipEvent:IsA("RemoteEvent") then return end
         for _, item in ipairs(allEquipItems) do pcall(function() equipEvent:FireServer("UNEQUIP", item) end); task.wait(0.03) end
         task.wait(0.2)
         for _, item in ipairs(allEquipItems) do pcall(function() equipEvent:FireServer("EQUIP", item) end); task.wait(0.03) end
@@ -468,11 +614,11 @@ local hiddenObjects, mutedSounds = {}, {}
 local function toggleMuteAllSounds(state)
     muteAllSoundsEnabled = state
     if state then
-        for _, v in ipairs(game:GetDescendants()) do 
-            if v:IsA("Sound") then 
+        for _, v in ipairs(game:GetDescendants()) do
+            if v:IsA("Sound") then
                 mutedSounds[v] = v.Volume
-                v.Volume = 0 
-            end 
+                v.Volume = 0
+            end
         end
         addConnection("MuteSoundDescendantAdded", game.DescendantAdded:Connect(function(v)
             if muteAllSoundsEnabled and v:IsA("Sound") then
@@ -481,12 +627,9 @@ local function toggleMuteAllSounds(state)
             end
         end))
     else
-        if activeConnections["MuteSoundDescendantAdded"] then
-            activeConnections["MuteSoundDescendantAdded"]:Disconnect()
-            activeConnections["MuteSoundDescendantAdded"] = nil
-        end
-        for sound, origVol in pairs(mutedSounds) do 
-            if sound and sound.Parent then pcall(function() sound.Volume = origVol end) end 
+        disconnectKey("MuteSoundDescendantAdded")
+        for sound, origVol in pairs(mutedSounds) do
+            if sound and sound.Parent then pcall(function() sound.Volume = origVol end) end
         end
         mutedSounds = {}
     end
@@ -499,20 +642,24 @@ local function toggleHideMapAndOthers(state)
     if state then
         for _, v in ipairs(Workspace:GetDescendants()) do
             if v ~= char and not (char and v:IsDescendantOf(char)) and v ~= backpack and not (backpack and v:IsDescendantOf(backpack)) then
-                if v:IsA("BasePart") then hiddenObjects[v] = v.LocalTransparencyModifier; v.LocalTransparencyModifier = 1 end
+                if v:IsA("BasePart") then
+                    hiddenObjects[v] = v.LocalTransparencyModifier
+                    v.LocalTransparencyModifier = 1
+                end
             end
         end
         addConnection("HideMapDescendantAdded", Workspace.DescendantAdded:Connect(function(v)
-            if hideMapOthersEnabled and v:IsA("BasePart") then
+            local curChar = player.Character
+            local curBackpack = player:FindFirstChild("Backpack")
+            if hideMapOthersEnabled and v:IsA("BasePart")
+                and v ~= curChar and not (curChar and v:IsDescendantOf(curChar))
+                and v ~= curBackpack and not (curBackpack and v:IsDescendantOf(curBackpack)) then
                 hiddenObjects[v] = v.LocalTransparencyModifier
                 v.LocalTransparencyModifier = 1
             end
         end))
     else
-        if activeConnections["HideMapDescendantAdded"] then
-            activeConnections["HideMapDescendantAdded"]:Disconnect()
-            activeConnections["HideMapDescendantAdded"] = nil
-        end
+        disconnectKey("HideMapDescendantAdded")
         for obj, originalVal in pairs(hiddenObjects) do
             if obj and obj.Parent and obj:IsA("BasePart") then obj.LocalTransparencyModifier = originalVal end
         end
@@ -571,7 +718,7 @@ local function toggleAutoPressButton(state)
             activeTasks["AutoPressButtonTask"] = nil
         end))
     else
-        activeTasks["AutoPressButtonTask"] = nil
+        cancelTaskKey("AutoPressButtonTask")
     end
 end
 
@@ -579,16 +726,19 @@ local originalHipHeight
 local function toggleNoclip(state)
     noclipEnabled = state
     local character = player.Character
-    if not character then return end
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     if state then
         if humanoid and not originalHipHeight then originalHipHeight = humanoid.HipHeight; humanoid.HipHeight = originalHipHeight + 0.5 end
         addConnection("NoclipLoop", RunService.Stepped:Connect(function()
             local char = player.Character
-            if char then for _, part in ipairs(char:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = false end end end
+            if char then
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then part.CanCollide = false end
+                end
+            end
         end))
     else
-        if activeConnections["NoclipLoop"] then activeConnections["NoclipLoop"]:Disconnect(); activeConnections["NoclipLoop"] = nil end
+        disconnectKey("NoclipLoop")
         if humanoid and originalHipHeight then humanoid.HipHeight = originalHipHeight; originalHipHeight = nil end
     end
 end
@@ -596,8 +746,6 @@ end
 local savedTransparencies = {}
 local function toggleInvisibility(state)
     invisibleEnabled = state
-    local character = player.Character
-    if not character then return end
     if state then
         savedTransparencies = {}
         addConnection("InvisLoop", RunService.RenderStepped:Connect(function()
@@ -605,37 +753,50 @@ local function toggleInvisibility(state)
             if char then
                 for _, child in ipairs(char:GetDescendants()) do
                     if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
-                        savedTransparencies[child] = child.Transparency
+                        if savedTransparencies[child] == nil then
+                            savedTransparencies[child] = child.Transparency
+                        end
                         child.Transparency = 1
                     end
                 end
             end
         end))
     else
-        if activeConnections["InvisLoop"] then activeConnections["InvisLoop"]:Disconnect(); activeConnections["InvisLoop"] = nil end
-        for child, transp in pairs(savedTransparencies) do if child and child.Parent then child.Transparency = transp end end
+        disconnectKey("InvisLoop")
+        for child, transp in pairs(savedTransparencies) do
+            if child and child.Parent then child.Transparency = transp end
+        end
         savedTransparencies = {}
+    end
+end
+
+local function removeFlyInstances(character)
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    if rootPart then
+        local bg = rootPart:FindFirstChild("FlyGyro")
+        local bv = rootPart:FindFirstChild("FlyVelocity")
+        if bg then bg:Destroy() end
+        if bv then bv:Destroy() end
     end
 end
 
 local function toggleFly(state)
     flyEnabled = state
     local character = player.Character
-    if not character then return end
-    local rootPart = character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     if state then
-        if not rootPart or not humanoid then return end
+        if not character or not rootPart or not humanoid then return end
+        removeFlyInstances(character)
         humanoid.PlatformStand = true
         local bg = Instance.new("BodyGyro")
         bg.Name = "FlyGyro"; bg.P = 9e4; bg.MaxTorque = Vector3.new(9e4, 9e4, 9e4); bg.CFrame = rootPart.CFrame; bg.Parent = rootPart
         local bv = Instance.new("BodyVelocity")
         bv.Name = "FlyVelocity"; bv.Velocity = Vector3.zero; bv.MaxForce = Vector3.new(9e4, 9e4, 9e4); bv.Parent = rootPart
-        
+
         addConnection("FlyLoop", RunService.RenderStepped:Connect(function()
-            if not flyEnabled or not character.Parent then
-                if bg.Parent then bg:Destroy() end
-                if bv.Parent then bv:Destroy() end
+            if not flyEnabled or not character.Parent or not rootPart.Parent or not humanoid.Parent then
+                removeFlyInstances(character)
                 return
             end
             local cam = Workspace.CurrentCamera
@@ -648,13 +809,8 @@ local function toggleFly(state)
             bg.CFrame = cam and cam.CFrame or rootPart.CFrame
         end))
     else
-        if activeConnections["FlyLoop"] then activeConnections["FlyLoop"]:Disconnect(); activeConnections["FlyLoop"] = nil end
-        if rootPart then
-            local bg = rootPart:FindFirstChild("FlyGyro")
-            local bv = rootPart:FindFirstChild("FlyVelocity")
-            if bg then bg:Destroy() end
-            if bv then bv:Destroy() end
-        end
+        disconnectKey("FlyLoop")
+        removeFlyInstances(character)
         if humanoid then humanoid.PlatformStand = false end
     end
 end
@@ -666,11 +822,13 @@ local function toggleInfJump(state)
             if infJumpEnabled then
                 local character = player.Character
                 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                if humanoid then humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end
+                if humanoid and humanoid.Health > 0 then
+                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                end
             end
         end))
     else
-        if activeConnections["InfJumpRequest"] then activeConnections["InfJumpRequest"]:Disconnect(); activeConnections["InfJumpRequest"] = nil end
+        disconnectKey("InfJumpRequest")
     end
 end
 
@@ -704,9 +862,7 @@ local function updateESP()
     if not espEnabled then return end
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= player and p.Character then
-            if selectedEspTarget == "Tất cả" or p.Name == selectedEspTarget or p.DisplayName == selectedEspTarget then
-                createHighlight(p.Character, p)
-            end
+            createHighlight(p.Character, p)
         end
     end
 end
@@ -723,11 +879,13 @@ addTask("AutoTPTask", task.spawn(function()
     while true do
         task.wait(math.max(tpSpeed, 0.05))
         if tpEnabled then
-            local char = player.Character; local hum = char and char:FindFirstChildOfClass("Humanoid"); local root = char and char:FindFirstChild("HumanoidRootPart")
-            if char and hum and root then
+            local char = player.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if char and hum and root and hum.Health > 0 then
                 for _, coin in ipairs(findAllCoins()) do
                     if not tpEnabled then break end
-                    if coin and coin.Parent then
+                    if coin and coin.Parent and root.Parent then
                         root.CFrame = CFrame.new(coin.Position + Vector3.new(0, 1, 0))
                         hum:Move(Vector3.new(1, 0, 0), true); hum.Jump = false
                         task.wait(math.max(tpSpeed, 0.05))
@@ -753,17 +911,17 @@ fpsButton.Name = "FPSDisplayButton"
 fpsButton.Size = UDim2.fromOffset(85, 32); fpsButton.Position = UDim2.new(1, -95, 0.1, 0); fpsButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20); fpsButton.Text = "FPS: --"; fpsButton.TextColor3 = Color3.fromRGB(0, 255, 0); fpsButton.Font = GLOBAL_FONT; fpsButton.TextSize = 14; fpsButton.Visible = false; fpsButton.Active = true; fpsButton.Draggable = true; fpsButton.Parent = screenGui
 Instance.new("UICorner", fpsButton).CornerRadius = UDim.new(0, 6)
 
-local frameCount, lastUpdate = 0, tick()
+local frameCount, lastUpdate = 0, os.clock()
 local function toggleFPSDisplay(state)
     fpsEnabled = state
     fpsButton.Visible = state
     if state then
-        lastUpdate = tick()
+        lastUpdate = os.clock()
         frameCount = 0
         addConnection("FPSLoop", RunService.RenderStepped:Connect(function()
             if not fpsButton or not fpsButton.Parent then return end
             frameCount += 1
-            local now = tick()
+            local now = os.clock()
             if now - lastUpdate >= 1 then
                 local fps = math.floor(frameCount / (now - lastUpdate))
                 fpsButton.Text = "FPS: " .. fps
@@ -772,7 +930,7 @@ local function toggleFPSDisplay(state)
             end
         end))
     else
-        if activeConnections["FPSLoop"] then activeConnections["FPSLoop"]:Disconnect(); activeConnections["FPSLoop"] = nil end
+        disconnectKey("FPSLoop")
     end
 end
 
@@ -879,7 +1037,7 @@ local function createFloatingFeatureShortcut(labelKey, stateGetter, callback)
     return floatBtn
 end
 
-local function createToggleRow(parent, labelKey, stateBool, callback, hasPlus)
+local function createToggleRow(parent, labelKey, initialState, callback, hasPlus)
     local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
     local btnWidth = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1)
     local btn = Instance.new("TextButton"); btn.Size = btnWidth
@@ -887,18 +1045,20 @@ local function createToggleRow(parent, labelKey, stateBool, callback, hasPlus)
     table.insert(themeButtons, btn); table.insert(textElements, btn)
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
 
+    local currentState = initialState
     local floatWidget = nil
+
     local function setVisualState(newState)
-        stateBool = newState
+        currentState = newState
         local t = translations[currentLang]
-        local txt = (t[labelKey] or labelKey) .. (stateBool and " [" .. t.on .. "]" or " [" .. t.off .. "]")
+        local txt = (t[labelKey] or labelKey) .. (currentState and " [" .. t.on .. "]" or " [" .. t.off .. "]")
         btn.Text = txt
         if floatWidget then
             floatWidget.Text = t[labelKey] or labelKey
-            floatWidget.BackgroundColor3 = stateBool and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
+            floatWidget.BackgroundColor3 = currentState and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
         end
-        btn:SetAttribute("IsOnState", stateBool)
-        updateButtonVisual(btn, stateBool)
+        btn:SetAttribute("IsOnState", currentState)
+        updateButtonVisual(btn, currentState)
     end
 
     if hasPlus then
@@ -913,7 +1073,7 @@ local function createToggleRow(parent, labelKey, stateBool, callback, hasPlus)
         plusBtn.Parent = row
         Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 6)
 
-        floatWidget = createFloatingFeatureShortcut(labelKey, function() return stateBool end, function(newState)
+        floatWidget = createFloatingFeatureShortcut(labelKey, function() return currentState end, function(newState)
             callback(newState, setVisualState)
         end)
 
@@ -923,11 +1083,11 @@ local function createToggleRow(parent, labelKey, stateBool, callback, hasPlus)
     end
 
     btn.MouseButton1Click:Connect(function()
-        callback(not stateBool, setVisualState)
+        callback(not currentState, setVisualState)
     end)
 
-    setVisualState(stateBool)
-    return btn, function() setVisualState(stateBool) end, setVisualState
+    setVisualState(currentState)
+    return btn, function() setVisualState(currentState) end, setVisualState
 end
 
 local function createButtonRow(parent, labelKey, callback, hasPlus)
@@ -964,7 +1124,6 @@ local function createButtonRow(parent, labelKey, callback, hasPlus)
     return btn, refresh
 end
 
--- Fix Lỗi Input: Kiểm tra tonumber, NaN, Infinite và giới hạn Min/Max an toàn
 local function createInputRow(parent, labelKey, defaultVal, callback, minVal, maxVal)
     local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Parent = parent
     local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(.55, 0, 1, 0); lbl.BackgroundTransparency = 1; lbl.TextColor3 = currentTextColor; lbl.Font = GLOBAL_FONT; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
@@ -1013,9 +1172,10 @@ end
 -- TAB ROLL & BẢNG CHỌN NHIỀU SỨC MẠNH [^]
 -- ==========================================
 
-local _, setAutoRollVisual = addToggle(rollTab, "autoRollBtn", autoRollEnabled, function(v, setVis)
+-- MỤC B — NÚT AUTO ROLL
+local _, setAutoRollVisual = addToggle(rollTab, "autoRollBtn", autoRollEnabled, function(v)
+    -- toggleAutoRoll tự cập nhật giao diện để tránh nút hiện BẬT khi nhân vật đã chết.
     toggleAutoRoll(v)
-    if setVis then setVis(v) end
 end, true)
 autoRollRefreshUI = setAutoRollVisual
 
@@ -1112,11 +1272,16 @@ addToggle(mainTab, "tpBtn", tpEnabled, function(v, setVis) tpEnabled = v; if set
 
 addInput(mainTab, "walkSpd", walkSpeed, function(v, box)
     checkSafetyThreshold("walk", v, function(allowed)
-        if allowed then walkSpeed = v if walkEnabled then local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid") if h then h.WalkSpeed = v end end end
+        if allowed then
+            walkSpeed = v
+            if walkEnabled then
+                local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+                if h then h.WalkSpeed = v end
+            end
+        end
     end, function() box.Text = tostring(walkSpeed) end)
 end, 16, 200)
 
--- Khắc phục lỗi WalkSpeed: lưu giá trị gốc, không ghi đè mất buff game, dọn dẹp kết nối an toàn khi tắt/respawn
 local originalWalkSpeed = 16
 addToggle(mainTab, "walkBtn", walkEnabled, function(v, setVis)
     if v then
@@ -1127,13 +1292,13 @@ addToggle(mainTab, "walkBtn", walkEnabled, function(v, setVis)
                 if h then originalWalkSpeed = h.WalkSpeed end
                 addConnection("WalkSpeedLoop", RunService.RenderStepped:Connect(function()
                     local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                    if hum then hum.WalkSpeed = walkSpeed end
+                    if hum and hum.Health > 0 then hum.WalkSpeed = walkSpeed end
                 end))
             end
         end, function() walkEnabled = false; if setVis then setVis(false) end end)
     else
         walkEnabled = false; if setVis then setVis(false) end
-        if activeConnections["WalkSpeedLoop"] then activeConnections["WalkSpeedLoop"]:Disconnect(); activeConnections["WalkSpeedLoop"] = nil end
+        disconnectKey("WalkSpeedLoop")
         local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
         if h then h.WalkSpeed = originalWalkSpeed end
     end
@@ -1160,13 +1325,13 @@ addToggle(mainTab, "jumpBtn", jumpEnabled, function(v, setVis)
                 if h then originalJumpPower = h.JumpPower; originalUseJumpPower = h.UseJumpPower end
                 addConnection("JumpPowerLoop", RunService.RenderStepped:Connect(function()
                     local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                    if hum then hum.UseJumpPower = true; hum.JumpPower = jumpPower end
+                    if hum and hum.Health > 0 then hum.UseJumpPower = true; hum.JumpPower = jumpPower end
                 end))
             end
         end, function() jumpEnabled = false; if setVis then setVis(false) end end)
     else
         jumpEnabled = false; if setVis then setVis(false) end
-        if activeConnections["JumpPowerLoop"] then activeConnections["JumpPowerLoop"]:Disconnect(); activeConnections["JumpPowerLoop"] = nil end
+        disconnectKey("JumpPowerLoop")
         local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
         if h then h.UseJumpPower = originalUseJumpPower; h.JumpPower = originalJumpPower end
     end
@@ -1174,14 +1339,14 @@ end, true)
 
 addInput(mainTab, "flySpd", flySpeed, function(v) flySpeed = v end, 10, 500)
 addToggle(mainTab, "flyBtn", flyEnabled, function(v, setVis) toggleFly(v); if setVis then setVis(v) end end, true)
-addInput(mainTab, "gravSpd", customGravity, function(v) customGravity = v if gravityEnabled then Workspace.Gravity = v end end, 0, 500)
+addInput(mainTab, "gravSpd", customGravity, function(v) customGravity = v; if gravityEnabled then Workspace.Gravity = v end end, 0, 500)
 
 addToggle(mainTab, "gravBtn", gravityEnabled, function(v, setVis)
     gravityEnabled = v; if setVis then setVis(v) end
     if v then
         addConnection("GravityLoop", RunService.RenderStepped:Connect(function() Workspace.Gravity = customGravity end))
     else
-        if activeConnections["GravityLoop"] then activeConnections["GravityLoop"]:Disconnect(); activeConnections["GravityLoop"] = nil end
+        disconnectKey("GravityLoop")
         Workspace.Gravity = 196.2
     end
 end, true)
@@ -1296,7 +1461,7 @@ btnEnglish.MouseButton1Click:Connect(function() currentLang = "EN"; updateLangua
 btnVietnamese.MouseButton1Click:Connect(function() currentLang = "VI"; updateLanguage() end)
 
 -- ==========================================
--- TAB THỬ NGHIỆM: SPECTATE (ĐÃ FIX LỖI CAMERA & RESPAWN)
+-- TAB THỬ NGHIỆM: SPECTATE
 -- ==========================================
 
 local expTab = tabs.Experimental
@@ -1411,7 +1576,7 @@ local function toggleSpectateWindow(state)
             end)
         end))
     else
-        if activeConnections["SpectateLoop"] then activeConnections["SpectateLoop"]:Disconnect(); activeConnections["SpectateLoop"] = nil end
+        disconnectKey("SpectateLoop")
         if player.Character then
             local myHum = player.Character:FindFirstChildOfClass("Humanoid")
             if myHum then cam.CameraSubject = myHum end
@@ -1441,8 +1606,23 @@ addToggle(expTab, "specBtnToggle", false, function(state, setVis)
     if not state then toggleSpectateWindow(false) end
 end, true)
 
+-- Đồng bộ nhân vật khi respawn
+addConnection("CharacterRespawnSync", player.CharacterAdded:Connect(function(newChar)
+    originalHipHeight = nil
+    if autoRollEnabled then
+        stopAutoRoll()
+    end
+    if flyEnabled then
+        task.defer(function()
+            if flyEnabled and player.Character == newChar then
+                toggleFly(true)
+            end
+        end)
+    end
+end))
+
 -- ==========================================
--- THU PHÓNG & ĐIỀU KHIỂN GIAO DIỆN (ĐÃ FIX TƯƠNG TÁC TWEEN & CLOSE CLEANUP)
+-- THU PHÓNG & ĐIỀU KHIỂN GIAO DIỆN
 -- ==========================================
 
 local currentTween = nil
@@ -1484,7 +1664,7 @@ end)
 
 closeButton.MouseButton1Click:Connect(function()
     if currentTween then currentTween:Cancel() end
-    toggleAutoRoll(false)
+    stopAutoRoll()
     toggleSpectateWindow(false)
     toggleHideMapAndOthers(false)
     toggleMuteAllSounds(false)
@@ -1505,4 +1685,4 @@ task.defer(function()
     end
 end)
 
-print("[H HUB] RNG Fights Multi-Target Auto Roll & Antiban (All 25 Bugs Fixed Successfully!)")
+print("[H HUB] RNG Fights Multi-Target Auto Roll & Antiban Patched Successfully!")
