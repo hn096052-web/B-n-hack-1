@@ -137,17 +137,34 @@ local autoServerHopEnabled = false
 local adminDetectorEnabled = true
 local autoRollEnabled = false
 
--- Danh sách toàn bộ 36+ sức mạnh RNG Fights chuẩn game
+-- Danh sách toàn bộ sức mạnh RNG Fights (từ thường -> cao cấp -> sự kiện/hiếm)
 local allRngAttacks = {
     "Punch", "Slap", "Laser", "Shockwave", "Rage", "Get Out", "Streak",
     "Rapid Fire", "Phase", "Nope", "Party", "Rock", "UltraPunch", "Orbital Strike",
-    "Nani", "Bounty", "Randomized", "Ultra Instinct", "Cloned", "Cyborg", "Time God",
+    "Nani", "Bounty", "Randomized",
+    -- Từ Ultra Instinct (1/150) trở lên + các chiêu sự kiện / cuối bảng:
+    "Ultra Instinct", "Cloned", "Cyborg", "Time God",
     "360-NoScope", "Divinity", "SuperCharged", "Supernova", "Gravity", "Hacker",
     "D E A T H", "Singularity", "Eternal", "E R R O R", "Present", "Ghost",
     "Reverse", "Hellfire", "Reaper", "Nuke"
 }
 
+local DEFAULT_START_ATTACK = "Ultra Instinct"
 local selectedAttacksMap = {}
+
+local function initDefaultSelectedAttacks()
+    selectedAttacksMap = {}
+    local startSelecting = false
+    for _, atkName in ipairs(allRngAttacks) do
+        if string.lower(atkName) == string.lower(DEFAULT_START_ATTACK) then
+            startSelecting = true
+        end
+        if startSelecting then
+            selectedAttacksMap[atkName] = true
+        end
+    end
+end
+initDefaultSelectedAttacks()
 
 -- Cấu hình mặc định & giới hạn an toàn
 local tpSpeed = 0.15
@@ -1236,11 +1253,21 @@ Instance.new("UICorner", clearSelBtn).CornerRadius = UDim.new(0, 5)
 table.insert(textElements, clearSelBtn)
 table.insert(refreshFuncs, function() clearSelBtn.Text = translations[currentLang]["clearAllSelection"] end)
 
+local function syncChoiceButtonsVisual()
+    for atkName, btn in pairs(choiceButtonsMap) do
+        if selectedAttacksMap[atkName] then
+            btn.BackgroundColor3 = Color3.fromRGB(45, 160, 85)
+            btn.Text = "✔ " .. atkName
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+            btn.Text = atkName
+        end
+    end
+end
+
 clearSelBtn.MouseButton1Click:Connect(function()
     selectedAttacksMap = {}
-    for atkName, btn in pairs(choiceButtonsMap) do
-        btn.BackgroundColor3 = Color3.fromRGB(30, 30, 45); btn.Text = atkName
-    end
+    syncChoiceButtonsVisual()
     updateRollTargetText()
 end)
 
@@ -1252,15 +1279,12 @@ for _, atkName in ipairs(allRngAttacks) do
 
     choiceBtn.MouseButton1Click:Connect(function()
         selectedAttacksMap[atkName] = not selectedAttacksMap[atkName]
-        if selectedAttacksMap[atkName] then
-            choiceBtn.BackgroundColor3 = Color3.fromRGB(45, 160, 85); choiceBtn.Text = "✔ " .. atkName
-        else
-            choiceBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 45); choiceBtn.Text = atkName
-        end
+        syncChoiceButtonsVisual()
         updateRollTargetText()
     end)
 end
 
+syncChoiceButtonsVisual()
 arrowBtn.MouseButton1Click:Connect(function() selectorPopup.Visible = not selectorPopup.Visible end)
 
 -- ==========================================
@@ -1685,4 +1709,4 @@ task.defer(function()
     end
 end)
 
-print("[H HUB] RNG Fights Multi-Target Auto Roll & Antiban Patched Successfully!")
+print("[H HUB] Default Selection From Ultra Instinct Onward Enabled!")
