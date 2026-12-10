@@ -1,5 +1,5 @@
 -- ==========================================
--- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN (PATCHED & IMPROVED)
+-- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN (REGISTER SAFE)
 -- ==========================================
 
 local Players = game:GetService("Players")
@@ -18,84 +18,19 @@ if not player then return end
 local playerGui = player:WaitForChild("PlayerGui", 10)
 if not playerGui then return end
 
--- Hệ thống quản lý kết nối và task trung tâm (Cleanup an toàn)
-local activeConnections = {}
-local activeTasks = {}
-
-local function addConnection(key, conn)
-    if activeConnections[key] then
-        pcall(function() activeConnections[key]:Disconnect() end)
-    end
-    activeConnections[key] = conn
-    return conn
-end
-
-local function disconnectKey(key)
-    if activeConnections[key] then
-        pcall(function() activeConnections[key]:Disconnect() end)
-        activeConnections[key] = nil
-    end
-end
-
-local function addTask(key, t)
-    if activeTasks[key] then
-        pcall(function() task.cancel(activeTasks[key]) end)
-    end
-    activeTasks[key] = t
-    return t
-end
-
-local function cancelTaskKey(key)
-    if activeTasks[key] then
-        pcall(function() task.cancel(activeTasks[key]) end)
-        activeTasks[key] = nil
-    end
-end
-
--- Lưu trạng thái ban đầu của môi trường để khôi phục chuẩn xác
-local originalLightingValues = {
-    GlobalShadows = Lighting.GlobalShadows,
-    FogEnd = Lighting.FogEnd,
-    FogStart = Lighting.FogStart,
-    Brightness = Lighting.Brightness,
-    Technology = Lighting.Technology
-}
-
-local function cleanupAll()
-    for key, conn in pairs(activeConnections) do
-        pcall(function() conn:Disconnect() end)
-        activeConnections[key] = nil
-    end
-
-    for key, t in pairs(activeTasks) do
-        pcall(function() task.cancel(t) end)
-        activeTasks[key] = nil
-    end
-
-    -- Khôi phục Lighting ban đầu
-    pcall(function()
-        Lighting.GlobalShadows = originalLightingValues.GlobalShadows
-        Lighting.FogEnd = originalLightingValues.FogEnd
-        Lighting.FogStart = originalLightingValues.FogStart
-        Lighting.Brightness = originalLightingValues.Brightness
-        Lighting.Technology = originalLightingValues.Technology
-    end)
-end
-
--- 1. Dọn GUI cũ hoàn toàn
+-- Dọn GUI cũ hoàn toàn
 pcall(function()
-    local old1 = playerGui:FindFirstChild("AutoFarmHubGui")
-    if old1 then old1:Destroy() end
-    if typeof(gethui) == "function" then
-        local hui = gethui()
-        if hui then
-            local oldHui1 = hui:FindFirstChild("AutoFarmHubGui")
-            if oldHui1 then oldHui1:Destroy() end
-        end
-    end
+	local old1 = playerGui:FindFirstChild("AutoFarmHubGui")
+	if old1 then old1:Destroy() end
+	if typeof(gethui) == "function" then
+		local hui = gethui()
+		if hui then
+			local oldHui1 = hui:FindFirstChild("AutoFarmHubGui")
+			if oldHui1 then oldHui1:Destroy() end
+		end
+	end
 end)
 
--- 2. Tạo ScreenGui An Toàn có kiểm tra
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AutoFarmHubGui"
 screenGui.ResetOnSpawn = false
@@ -105,1608 +40,1398 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local guiParent = playerGui
 pcall(function()
-    if typeof(gethui) == "function" then
-        local hui = gethui()
-        if hui then guiParent = hui end
-    end
+	if typeof(gethui) == "function" then
+		local hui = gethui()
+		if hui then guiParent = hui end
+	end
 end)
 screenGui.Parent = guiParent
-
 if not screenGui.Parent then
-    screenGui.Parent = playerGui
+	screenGui.Parent = playerGui
 end
 
--- Trạng thái Hệ thống
-local tpEnabled = false
-local walkEnabled = false
-local jumpEnabled = false
-local noclipEnabled = false
-local invisibleEnabled = false
-local flyEnabled = false
-local infJumpEnabled = false
-local espEnabled = false
-local fpsEnabled = false
-local gravityEnabled = false
-local autoPressButtonEnabled = false
-local fixLagEnabled = false
-local hideMapOthersEnabled = false
-local muteAllSoundsEnabled = false
-
--- Trạng thái Antiban & Server Hop & Auto Roll
-local autoServerHopEnabled = false
-local adminDetectorEnabled = true
-local autoRollEnabled = false
-
--- Danh sách toàn bộ sức mạnh RNG Fights (từ thường -> cao cấp -> sự kiện/hiếm)
-local allRngAttacks = {
-    "Punch", "Slap", "Laser", "Shockwave", "Rage", "Get Out", "Streak",
-    "Rapid Fire", "Phase", "Nope", "Party", "Rock", "UltraPunch", "Orbital Strike",
-    "Nani", "Bounty", "Randomized",
-    -- Từ Ultra Instinct (1/150) trở lên + các chiêu sự kiện / cuối bảng:
-    "Ultra Instinct", "Cloned", "Cyborg", "Time God",
-    "360-NoScope", "Divinity", "SuperCharged", "Supernova", "Gravity", "Hacker",
-    "D E A T H", "Singularity", "Eternal", "E R R O R", "Present", "Ghost",
-    "Reverse", "Hellfire", "Reaper", "Nuke"
+-- Kho trạng thái & tài nguyên dùng chung (giảm số lượng biến local trực tiếp)
+local Hub = {
+	Connections = {},
+	Tasks = {},
+	Font = Enum.Font.GothamBold,
+	Lang = "VI",
+	ThemeColor = Color3.fromRGB(35, 35, 45),
+	TextColor = Color3.fromRGB(255, 255, 255),
+	EspColor = Color3.fromRGB(255, 0, 0),
+	ThemeButtons = {},
+	TextElements = {},
+	RefreshFuncs = {},
+	Tabs = {},
+	TabButtons = {},
+	OrigLighting = {
+		GlobalShadows = Lighting.GlobalShadows,
+		FogEnd = Lighting.FogEnd,
+		FogStart = Lighting.FogStart,
+		Brightness = Lighting.Brightness,
+		Technology = Lighting.Technology
+	},
+	Config = {
+		tpSpeed = 0.15,
+		walkSpeed = 35,
+		jumpPower = 25,
+		flySpeed = 100,
+		customGravity = 196.2,
+		coinName = "Coin",
+		autoPressRadius = 15,
+		autoPressDelay = 0.1,
+		hitboxSize = 10,
+		hitboxTransparency = 0.65,
+		hitboxColor = Color3.fromRGB(255, 50, 50)
+	},
+	State = {
+		tpEnabled = false,
+		walkEnabled = false,
+		jumpEnabled = false,
+		noclipEnabled = false,
+		invisibleEnabled = false,
+		flyEnabled = false,
+		infJumpEnabled = false,
+		espEnabled = false,
+		fpsEnabled = false,
+		gravityEnabled = false,
+		autoPressButtonEnabled = false,
+		fixLagEnabled = false,
+		hideMapOthersEnabled = false,
+		muteAllSoundsEnabled = false,
+		autoServerHopEnabled = false,
+		adminDetectorEnabled = true,
+		autoRollEnabled = false,
+		hitboxShowEnabled = false,
+		hitboxExpandEnabled = false
+	}
 }
 
-local DEFAULT_START_ATTACK = "Ultra Instinct"
-local selectedAttacksMap = {}
-
-local function initDefaultSelectedAttacks()
-    selectedAttacksMap = {}
-    local startSelecting = false
-    for _, atkName in ipairs(allRngAttacks) do
-        if string.lower(atkName) == string.lower(DEFAULT_START_ATTACK) then
-            startSelecting = true
-        end
-        if startSelecting then
-            selectedAttacksMap[atkName] = true
-        end
-    end
+function Hub:AddConn(key, conn)
+	if self.Connections[key] then
+		pcall(function() self.Connections[key]:Disconnect() end)
+	end
+	self.Connections[key] = conn
+	return conn
 end
-initDefaultSelectedAttacks()
 
--- Cấu hình mặc định & giới hạn an toàn
-local tpSpeed = 0.15
-local walkSpeed = 35
-local jumpPower = 25
-local flySpeed = 100
-local customGravity = 196.2
-local coinName = "Coin"
-local autoPressRadius = 15
-local autoPressDelay = 0.1
+function Hub:DelConn(key)
+	if self.Connections[key] then
+		pcall(function() self.Connections[key]:Disconnect() end)
+		self.Connections[key] = nil
+	end
+end
 
-local espColor = Color3.fromRGB(255, 0, 0)
-local currentThemeColor = Color3.fromRGB(35, 35, 45)
-local currentTextColor = Color3.fromRGB(255, 255, 255)
-local currentLang = "VI"
+function Hub:AddTask(key, t)
+	if self.Tasks[key] then
+		pcall(function() task.cancel(self.Tasks[key]) end)
+	end
+	self.Tasks[key] = t
+	return t
+end
 
-local themeButtons = {}
-local textElements = {}
-local GLOBAL_FONT = Enum.Font.GothamBold
+function Hub:DelTask(key)
+	if self.Tasks[key] then
+		pcall(function() task.cancel(self.Tasks[key]) end)
+		self.Tasks[key] = nil
+	end
+end
 
-local translations = {
-    EN = {
-        title = "H HUB - RNG Fights",
-        tabMain = "Main", tabRoll = "Auto Roll", tabEsp = "ESP", tabFixLag = "Fix Lag", tabMisc = "Settings", tabExperimental = "Exp",
-        tpSpd = "TP Speed (s):", walkSpd = "Walk Speed:", flySpd = "Fly Speed:",
-        jumpSpd = "Jump Power:", gravSpd = "Gravity:",
-        tpBtn = "Auto TP Coins", walkBtn = "Custom Speed", jumpBtn = "Custom Jump",
-        flyBtn = "Fly Mode", gravBtn = "Custom Gravity", noclipBtn = "Noclip Pass-Wall",
-        invisBtn = "Invisibility", infJumpBtn = "Infinite Jump",
-        autoEquipBtn = "Equip Items", godBtn = "⚡ God Mode Panel",
-        espBtn = "ESP Wallhack", fpsBtn = "Display FPS",
-        autoPressRadiusLabel = "Click Button Range:", autoPressDelayLabel = "Click Delay (s):",
-        autoPressBtn = "Auto Click Buttons", fixLagBtn = "Ultra Fix Lag",
-        hideMapBtn = "Hide Map & Players", muteSoundsBtn = "Mute Sounds",
-        espColorLabel = "ESP Color:", boardColorLabel = "Board Background Color:",
-        themeLabel = "UI Button Color:", textLabel = "UI Text Color:", langLabel = "Language:",
-        rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF",
-        specBtnToggle = "👁️ Spectate Mode",
-        autoHopBtn = "Auto Server Hop (20m)", adminDetectBtn = "Anti-Admin Detector",
-        autoRollBtn = "Auto Roll (Stop on Match)", rollOnceBtn = "Roll 1 Time", rollTargetLabel = "Selected: ",
-        specClose = "Close Spectate", noOtherPlayers = "No other players found!",
-        selectorHeader = "Select Target Attacks", clearAllSelection = "Clear All Selection"
-    },
-    VI = {
-        title = "H HUB - RNG Fights",
-        tabMain = "Chính", tabRoll = "Quay Sức Mạnh", tabEsp = "Người chơi/ESP", tabFixLag = "Fix Lag", tabMisc = "Cài đặt", tabExperimental = "Thử nghiệm",
-        tpSpd = "Tốc độ TP (giây):", walkSpd = "Tốc độ Đi bộ:", flySpd = "Tốc độ Bay:",
-        jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:",
-        tpBtn = "Auto TP Nhặt Xu", walkBtn = "Chỉnh Tốc Độ Đi", jumpBtn = "Chỉnh Độ Nhảy",
-        flyBtn = "Chế Độ Bay", gravBtn = "Trọng Lực Tùy Chỉnh", noclipBtn = "Đi Xuyên Tường (Noclip)",
-        invisBtn = "Tàng Hình Nhìn Thấy", infJumpBtn = "Nhảy Vô Hạn",
-        autoEquipBtn = "Trang Bị Đồ", godBtn = "⚡ Bảng God Mode (Bất Tử)",
-        espBtn = "ESP Nhìn Xuyên Tường", fpsBtn = "Hiển Thị FPS",
-        autoPressRadiusLabel = "Bán kính Click Nút:", autoPressDelayLabel = "Tốc độ Click Nút (s):",
-        autoPressBtn = "Auto Click Nút", fixLagBtn = "Siêu Giảm Lag (Max FPS)",
-        hideMapBtn = "Ẩn Bản Đồ & Người Khác", muteSoundsBtn = "Tắt Âm Thanh Game",
-        espColorLabel = "Màu ESP Xuyên Tường:", boardColorLabel = "Màu Bảng Điều Khiển:",
-        themeLabel = "Màu Nút Giao Diện:", textLabel = "Màu Chữ Giao Diện:",
-        langLabel = "Ngôn ngữ / Language:", rejoinBtn = "Vào Lại Server",
-        serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT",
-        specBtnToggle = "👁️ Chế Độ Spectate",
-        autoHopBtn = "Tự Động Đổi Server (20p)", adminDetectBtn = "Phát Hiện Admin (Antiban)",
-        autoRollBtn = "Auto Roll (Dừng Khi Trúng)", rollOnceBtn = "Quay 1 Lần", rollTargetLabel = "Đã chọn: ",
-        specClose = "Đóng Spectate", noOtherPlayers = "Không có người chơi khác!",
-        selectorHeader = "Chọn Nhiều Sức Mạnh Mục Tiêu", clearAllSelection = "Bỏ chọn tất cả"
-    }
+Hub.Translations = {
+	EN = {
+		title = "H HUB - RNG Fights",
+		tabMain = "Main", tabRoll = "Auto Roll", tabEsp = "ESP", tabHitbox = "Hitbox", tabFixLag = "Fix Lag", tabMisc = "Settings", tabExperimental = "Exp",
+		tpSpd = "TP Speed (s):", walkSpd = "Walk Speed:", flySpd = "Fly Speed:",
+		jumpSpd = "Jump Power:", gravSpd = "Gravity:",
+		tpBtn = "Auto TP Coins", walkBtn = "Custom Speed", jumpBtn = "Custom Jump",
+		flyBtn = "Fly Mode", gravBtn = "Custom Gravity", noclipBtn = "Noclip Pass-Wall",
+		invisBtn = "Invisibility", infJumpBtn = "Infinite Jump",
+		autoEquipBtn = "Equip Items", godBtn = "⚡ God Mode Panel",
+		espBtn = "ESP Wallhack", fpsBtn = "Display FPS",
+		hitboxShowBtn = "Show Player Hitbox", hitboxExpandBtn = "Expand Hitbox", hitboxSizeLabel = "Hitbox Size:",
+		autoPressRadiusLabel = "Click Button Range:", autoPressDelayLabel = "Click Delay (s):",
+		autoPressBtn = "Auto Click Buttons", fixLagBtn = "Ultra Fix Lag",
+		hideMapBtn = "Hide Map & Players", muteSoundsBtn = "Mute Sounds",
+		espColorLabel = "ESP Color:", boardColorLabel = "Board Background Color:",
+		themeLabel = "UI Button Color:", textLabel = "UI Text Color:", langLabel = "Language:",
+		rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF",
+		specBtnToggle = "👁️ Spectate Mode",
+		autoHopBtn = "Auto Server Hop (20m)", adminDetectBtn = "Anti-Admin Detector",
+		autoRollBtn = "Auto Roll (Stop on Match)", rollOnceBtn = "Roll 1 Time", rollTargetLabel = "Selected: ",
+		specClose = "Close Spectate", noOtherPlayers = "No other players found!",
+		selectorHeader = "Select Target Attacks", clearAllSelection = "Clear All Selection"
+	},
+	VI = {
+		title = "H HUB - RNG Fights",
+		tabMain = "Chính", tabRoll = "Quay Sức Mạnh", tabEsp = "Người chơi/ESP", tabHitbox = "Hitbox", tabFixLag = "Fix Lag", tabMisc = "Cài đặt", tabExperimental = "Thử nghiệm",
+		tpSpd = "Tốc độ TP (giây):", walkSpd = "Tốc độ Đi bộ:", flySpd = "Tốc độ Bay:",
+		jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:",
+		tpBtn = "Auto TP Nhặt Xu", walkBtn = "Chỉnh Tốc Độ Đi", jumpBtn = "Chỉnh Độ Nhảy",
+		flyBtn = "Chế Độ Bay", gravBtn = "Trọng Lực Tùy Chỉnh", noclipBtn = "Đi Xuyên Tường (Noclip)",
+		invisBtn = "Tàng Hình Nhìn Thấy", infJumpBtn = "Nhảy Vô Hạn",
+		autoEquipBtn = "Trang Bị Đồ", godBtn = "⚡ Bảng God Mode (Bất Tử)",
+		espBtn = "ESP Nhìn Xuyên Tường", fpsBtn = "Hiển Thị FPS",
+		hitboxShowBtn = "Hiện Hitbox Người Chơi", hitboxExpandBtn = "Tăng Hitbox", hitboxSizeLabel = "Kích Thước Hitbox:",
+		autoPressRadiusLabel = "Bán kính Click Nút:", autoPressDelayLabel = "Tốc độ Click Nút (s):",
+		autoPressBtn = "Auto Click Nút", fixLagBtn = "Siêu Giảm Lag (Max FPS)",
+		hideMapBtn = "Ẩn Bản Đồ & Người Khác", muteSoundsBtn = "Tắt Âm Thanh Game",
+		espColorLabel = "Màu ESP Xuyên Tường:", boardColorLabel = "Màu Bảng Điều Khiển:",
+		themeLabel = "Màu Nút Giao Diện:", textLabel = "Màu Chữ Giao Diện:",
+		langLabel = "Ngôn ngữ / Language:", rejoinBtn = "Vào Lại Server",
+		serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT",
+		specBtnToggle = "👁️ Chế Độ Spectate",
+		autoHopBtn = "Tự Động Đổi Server (20p)", adminDetectBtn = "Phát Hiện Admin (Antiban)",
+		autoRollBtn = "Auto Roll (Dừng Khi Trúng)", rollOnceBtn = "Quay 1 Lần", rollTargetLabel = "Đã chọn: ",
+		specClose = "Đóng Spectate", noOtherPlayers = "Không có người chơi khác!",
+		selectorHeader = "Chọn Nhiều Sức Mạnh Mục Tiêu", clearAllSelection = "Bỏ chọn tất cả"
+	}
 }
 
 -- ==========================================
--- HỆ THỐNG CẢNH BÁO AN TOÀN (ANTIBAN)
+-- KHỐI 1: HITBOX (HIỆN HITBOX & TĂNG HITBOX)
 -- ==========================================
-
-local banWarningPopup = Instance.new("Frame")
-banWarningPopup.Size = UDim2.fromOffset(340, 150)
-banWarningPopup.Position = UDim2.new(0.5, -170, 0.35, -75)
-banWarningPopup.BackgroundColor3 = Color3.fromRGB(25, 20, 25)
-banWarningPopup.BorderSizePixel = 0
-banWarningPopup.Visible = false
-banWarningPopup.ZIndex = 99999
-banWarningPopup.Parent = screenGui
-Instance.new("UICorner", banWarningPopup).CornerRadius = UDim.new(0, 10)
-local bwStroke = Instance.new("UIStroke"); bwStroke.Color = Color3.fromRGB(255, 50, 50); bwStroke.Thickness = 2; bwStroke.Parent = banWarningPopup
-
-local bwTitle = Instance.new("TextLabel")
-bwTitle.Size = UDim2.new(1, 0, 0, 35); bwTitle.BackgroundTransparency = 1; bwTitle.Text = "⚠️ CẢNH BÁO: BẠN CÓ THỂ BỊ BAN"
-bwTitle.TextColor3 = Color3.fromRGB(255, 60, 60); bwTitle.Font = GLOBAL_FONT; bwTitle.TextSize = 13; bwTitle.Parent = banWarningPopup
-
-local bwDesc = Instance.new("TextLabel")
-bwDesc.Size = UDim2.new(1, -20, 0, 55); bwDesc.Position = UDim2.new(0, 10, 0, 35); bwDesc.BackgroundTransparency = 1
-bwDesc.Text = "Thông số vượt ngưỡng an toàn! Bạn có thể bị ban khỏi game."
-bwDesc.TextColor3 = Color3.fromRGB(255, 255, 255); bwDesc.Font = GLOBAL_FONT; bwDesc.TextSize = 11; bwDesc.TextWrapped = true; bwDesc.Parent = banWarningPopup
-
-local bwBtnConfirm = Instance.new("TextButton")
-bwBtnConfirm.Size = UDim2.new(0, 145, 0, 30); bwBtnConfirm.Position = UDim2.new(0, 15, 1, -40); bwBtnConfirm.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-bwBtnConfirm.Text = "Bật luôn"; bwBtnConfirm.TextColor3 = Color3.fromRGB(255, 255, 255); bwBtnConfirm.Font = GLOBAL_FONT; bwBtnConfirm.TextSize = 12; bwBtnConfirm.Parent = banWarningPopup
-Instance.new("UICorner", bwBtnConfirm).CornerRadius = UDim.new(0, 6)
-
-local bwBtnCancel = Instance.new("TextButton")
-bwBtnCancel.Size = UDim2.new(0, 145, 0, 30); bwBtnCancel.Position = UDim2.new(1, -160, 1, -40); bwBtnCancel.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
-bwBtnCancel.Text = "Thôi (Tắt)"; bwBtnCancel.TextColor3 = Color3.fromRGB(255, 255, 255); bwBtnCancel.Font = GLOBAL_FONT; bwBtnCancel.TextSize = 12; bwBtnCancel.Parent = banWarningPopup
-Instance.new("UICorner", bwBtnCancel).CornerRadius = UDim.new(0, 6)
-
-local pendingActionCallback = nil
-local pendingCancelCallback = nil
-
-bwBtnConfirm.MouseButton1Click:Connect(function()
-    banWarningPopup.Visible = false
-    if pendingActionCallback then
-        pendingActionCallback(true)
-        pendingActionCallback = nil
-        pendingCancelCallback = nil
-    end
-end)
-
-bwBtnCancel.MouseButton1Click:Connect(function()
-    banWarningPopup.Visible = false
-    if pendingCancelCallback then pendingCancelCallback() end
-    pendingActionCallback = nil
-    pendingCancelCallback = nil
-end)
-
-local function checkSafetyThreshold(typeStr, value, applyCallback, cancelCallback)
-    if (typeStr == "walk" and value > 50) or (typeStr == "jump" and value > 30) then
-        banWarningPopup.Visible = true
-        bwDesc.Text = "Cảnh báo: " .. (typeStr == "walk" and "Tốc độ đi (" .. value .. " > 50)" or "Độ cao nhảy (" .. value .. " > 30)") .. ". Bạn có thể bị ban!"
-        pendingActionCallback = applyCallback
-        pendingCancelCallback = cancelCallback
-        return false
-    else
-        applyCallback(true)
-        return true
-    end
-end
-
--- ==========================================
--- HỆ THỐNG SERVER HOP & ANTIBAN
--- ==========================================
-
-local function serverHopFiltered()
-    task.spawn(function()
-        local placeId = game.PlaceId
-        local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100"
-        local ok, result = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
-        if ok and result and result.data then
-            for _, server in ipairs(result.data) do
-                if server.id ~= game.JobId and server.playing >= 5 and server.playing < server.maxPlayers then
-                    pcall(function() TeleportService:TeleportToPlaceInstance(placeId, server.id, player) end)
-                    return
-                end
-            end
-        end
-        pcall(function() TeleportService:Teleport(placeId, player) end)
-    end)
-end
-
-local alertPopup = Instance.new("Frame")
-alertPopup.Size = UDim2.fromOffset(320, 140)
-alertPopup.Position = UDim2.new(0.5, -160, 0.3, -70)
-alertPopup.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-alertPopup.BorderSizePixel = 0
-alertPopup.Visible = false
-alertPopup.ZIndex = 99999
-alertPopup.Parent = screenGui
-Instance.new("UICorner", alertPopup).CornerRadius = UDim.new(0, 10)
-local alertStroke = Instance.new("UIStroke"); alertStroke.Color = Color3.fromRGB(255, 100, 100); alertStroke.Thickness = 2; alertStroke.Parent = alertPopup
-
-local alertTitle = Instance.new("TextLabel")
-alertTitle.Size = UDim2.new(1, 0, 0, 35); alertTitle.BackgroundTransparency = 1; alertTitle.Text = "⚠️ CẢNH BÁO BẢO MẬT"
-alertTitle.TextColor3 = Color3.fromRGB(255, 80, 80); alertTitle.Font = GLOBAL_FONT; alertTitle.TextSize = 14; alertTitle.Parent = alertPopup
-
-local alertDesc = Instance.new("TextLabel")
-alertDesc.Size = UDim2.new(1, -20, 0, 50); alertDesc.Position = UDim2.new(0, 10, 0, 35); alertDesc.BackgroundTransparency = 1
-alertDesc.Text = "Sắp tiến hành chuyển server..."
-alertDesc.TextColor3 = Color3.fromRGB(255, 255, 255); alertDesc.Font = GLOBAL_FONT; alertDesc.TextSize = 12; alertDesc.TextWrapped = true; alertDesc.Parent = alertPopup
-
-local btnNow = Instance.new("TextButton")
-btnNow.Size = UDim2.new(0, 135, 0, 30); btnNow.Position = UDim2.new(0, 15, 1, -40); btnNow.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-btnNow.Text = "Chuyển ngay"; btnNow.TextColor3 = Color3.fromRGB(255, 255, 255); btnNow.Font = GLOBAL_FONT; btnNow.TextSize = 12; btnNow.Parent = alertPopup
-Instance.new("UICorner", btnNow).CornerRadius = UDim.new(0, 6)
-
-local btnIgnore = Instance.new("TextButton")
-btnIgnore.Size = UDim2.new(0, 135, 0, 30); btnIgnore.Position = UDim2.new(1, -150, 1, -40); btnIgnore.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
-btnIgnore.Text = "Kệ"; btnIgnore.TextColor3 = Color3.fromRGB(255, 255, 255); btnIgnore.Font = GLOBAL_FONT; btnIgnore.TextSize = 12; btnIgnore.Parent = alertPopup
-Instance.new("UICorner", btnIgnore).CornerRadius = UDim.new(0, 6)
-
-local alertActiveAction = nil
-btnNow.MouseButton1Click:Connect(function()
-    alertPopup.Visible = false
-    cancelTaskKey("AlertCountdownTask")
-    if alertActiveAction then alertActiveAction() end
-end)
-btnIgnore.MouseButton1Click:Connect(function()
-    alertPopup.Visible = false
-    cancelTaskKey("AlertCountdownTask")
-end)
-
-local function showAlertPopup(titleTextStr, descTextStr, actionCallback, countdownSec)
-    alertTitle.Text = titleTextStr
-    alertDesc.Text = descTextStr
-    alertActiveAction = actionCallback
-    alertPopup.Visible = true
-
-    if countdownSec then
-        addTask("AlertCountdownTask", task.spawn(function()
-            for i = countdownSec, 1, -1 do
-                if not alertPopup.Visible then break end
-                alertDesc.Text = descTextStr .. " (" .. i .. "s)"
-                task.wait(1)
-            end
-            if alertPopup.Visible then
-                alertPopup.Visible = false
-                if alertActiveAction then alertActiveAction() end
-            end
-            activeTasks["AlertCountdownTask"] = nil
-        end))
-    end
-end
-
-addTask("AutoServerHopLoop", task.spawn(function()
-    while true do
-        task.wait(1170)
-        if autoServerHopEnabled then
-            showAlertPopup("⚠️ CHUYỂN SERVER ĐỊNH KỲ", "Sắp tiến hành chuyển sang server mới để tránh quét bảo mật!", serverHopFiltered, 30)
-        else
-            task.wait(30)
-        end
-    end
-end))
-
-local function isAdminOrDev(p)
-    if not p then return false end
-    local success, isMember = pcall(function() return p:IsInGroup(12000000) end)
-    if success and isMember then return true end
-    if p.UserId == game.CreatorId then return true end
-    local nameLower = p.Name:lower()
-    local displayLower = p.DisplayName:lower()
-    if nameLower:find("admin") or nameLower:find("owner") or nameLower:find("developer") or
-       displayLower:find("admin") or displayLower:find("owner") or displayLower:find("dev") then
-        return true
-    end
-    return false
-end
-
-addTask("AdminDetectLoop", task.spawn(function()
-    while true do
-        task.wait(5)
-        if adminDetectorEnabled then
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= player and isAdminOrDev(p) then
-                    showAlertPopup("🚨 PHÁT HIỆN ADMIN TRONG SERVER!", "Hiện đang có admin (" .. p.Name .. ") trong server. Chuyển đổi bảo mật khẩn cấp...", serverHopFiltered, 10)
-                    break
-                end
-            end
-        end
-    end
-end))
-
--- ==========================================
--- LOGIC AUTO ROLL ĐA MỤC TIÊU (PATCHED)
--- ==========================================
-
-local function hasSelectedAttack()
-    local countSelected = 0
-    for _, selected in pairs(selectedAttacksMap) do
-        if selected then
-            countSelected += 1
-        end
-    end
-
-    -- Không chọn mục tiêu thì quay tự do, chỉ dừng khi chết hoặc tắt thủ công.
-    if countSelected == 0 then
-        return false
-    end
-
-    local function checkContainer(container)
-        if not container then
-            return false
-        end
-
-        for _, item in ipairs(container:GetChildren()) do
-            local itemName = string.lower(item.Name)
-            for targetName, isSelected in pairs(selectedAttacksMap) do
-                if isSelected then
-                    local wantedName = string.lower(targetName)
-                    if itemName == wantedName or string.find(itemName, wantedName, 1, true) then
-                        return true
-                    end
-                end
-            end
-        end
-
-        return false
-    end
-
-    return checkContainer(player:FindFirstChildOfClass("Backpack"))
-        or checkContainer(player.Character)
-end
-
--- Trả về true nếu RemoteEvent tồn tại và gửi yêu cầu thành công.
-local function fireGenerateAttackRandom()
-    local eventsFolder = ReplicatedStorage:FindFirstChild("EventsFolder")
-    local generateEvent = eventsFolder and eventsFolder:FindFirstChild("GenerateAttack")
-
-    if not generateEvent or not generateEvent:IsA("RemoteEvent") then
-        warn("[H HUB] Không tìm thấy RemoteEvent EventsFolder.GenerateAttack.")
-        return false
-    end
-
-    local ok, err = pcall(function()
-        generateEvent:FireServer("Random")
-    end)
-
-    if not ok then
-        warn("[H HUB] Gửi yêu cầu Auto Roll thất bại: " .. tostring(err))
-        return false
-    end
-
-    return true
-end
-
-local autoRollRefreshUI = nil
-local autoRollGeneration = 0
-local autoRollDeathConnection = nil
-local autoRollRemovingConnection = nil
-local autoRollCharacter = nil
-
-local function disconnectAutoRollDeathSignals()
-    if autoRollDeathConnection then
-        autoRollDeathConnection:Disconnect()
-        autoRollDeathConnection = nil
-    end
-
-    if autoRollRemovingConnection then
-        autoRollRemovingConnection:Disconnect()
-        autoRollRemovingConnection = nil
-    end
-
-    autoRollCharacter = nil
-end
-
-local function stopAutoRoll()
-    -- Tăng mã phiên để mọi vòng lặp cũ tự thoát, kể cả khi đang chờ task.wait().
-    autoRollGeneration += 1
-    autoRollEnabled = false
-    activeTasks["AutoRollTask"] = nil
-    disconnectAutoRollDeathSignals()
-
-    if autoRollRefreshUI then
-        pcall(autoRollRefreshUI, false)
-    end
-end
-
-local function toggleAutoRoll(state)
-    if not state then
-        stopAutoRoll()
-        return
-    end
-
-    -- Dừng phiên trước để không tạo hai vòng Auto Roll chạy chồng nhau.
-    stopAutoRoll()
-
-    local character = player.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-    -- Không cho bật Auto Roll khi chưa có nhân vật sống.
-    if not character or not humanoid or humanoid.Health <= 0 then
-        autoRollEnabled = false
-        if autoRollRefreshUI then
-            pcall(autoRollRefreshUI, false)
-        end
-        warn("[H HUB] Auto Roll chưa bật: nhân vật chưa xuất hiện hoặc đã chết.")
-        return
-    end
-
-    autoRollGeneration += 1
-    local thisGeneration = autoRollGeneration
-    autoRollCharacter = character
-    autoRollEnabled = true
-
-    if autoRollRefreshUI then
-        pcall(autoRollRefreshUI, true)
-    end
-
-    -- Dừng ngay khi Humanoid chết.
-    autoRollDeathConnection = humanoid.Died:Connect(function()
-        if autoRollGeneration == thisGeneration then
-            stopAutoRoll()
-            warn("[H HUB] Auto Roll đã tự dừng vì nhân vật chết.")
-        end
-    end)
-
-    -- Cũng dừng nếu nhân vật bị gỡ khỏi Workspace / bắt đầu respawn.
-    autoRollRemovingConnection = player.CharacterRemoving:Connect(function(removingCharacter)
-        if removingCharacter == character and autoRollGeneration == thisGeneration then
-            stopAutoRoll()
-        end
-    end)
-
-    local worker = task.spawn(function()
-        -- Nhường một nhịp để worker được lưu vào activeTasks trước khi chạy logic.
-        task.wait()
-
-        while autoRollEnabled and autoRollGeneration == thisGeneration do
-            -- Kiểm tra sống trước MỖI lần gửi yêu cầu.
-            if player.Character ~= character or not character.Parent or humanoid.Health <= 0 then
-                if autoRollGeneration == thisGeneration then
-                    stopAutoRoll()
-                end
-                return
-            end
-
-            local foundTarget = false
-            local checkOK, checkResult = pcall(hasSelectedAttack)
-            if checkOK then
-                foundTarget = checkResult
-            else
-                warn("[H HUB] Lỗi kiểm tra sức mạnh: " .. tostring(checkResult))
-                stopAutoRoll()
-                return
-            end
-
-            if foundTarget then
-                stopAutoRoll()
-                return
-            end
-
-            -- Kiểm tra mã phiên và máu lần nữa ngay trước khi gửi.
-            if not autoRollEnabled
-                or autoRollGeneration ~= thisGeneration
-                or player.Character ~= character
-                or humanoid.Health <= 0 then
-                if autoRollGeneration == thisGeneration then
-                    stopAutoRoll()
-                end
-                return
-            end
-
-            if not fireGenerateAttackRandom() then
-                stopAutoRoll()
-                return
-            end
-
-            task.wait(0.45)
-        end
-    end)
-
-    activeTasks["AutoRollTask"] = worker
-end
-
--- Các tính năng phụ trợ
-local allEquipItems = {"PieThrow","SmallPotion","GiantPotion","GhostPotion","Healing","GravityPotion","Bloxiade","ClownBomb"}
-local function equipItemsOnce()
-    task.spawn(function()
-        local equipEvent = ReplicatedStorage:FindFirstChild("Equip")
-        if not equipEvent or not equipEvent:IsA("RemoteEvent") then return end
-        for _, item in ipairs(allEquipItems) do pcall(function() equipEvent:FireServer("UNEQUIP", item) end); task.wait(0.03) end
-        task.wait(0.2)
-        for _, item in ipairs(allEquipItems) do pcall(function() equipEvent:FireServer("EQUIP", item) end); task.wait(0.03) end
-    end)
-end
-
-local hiddenObjects, mutedSounds = {}, {}
-
-local function toggleMuteAllSounds(state)
-    muteAllSoundsEnabled = state
-    if state then
-        for _, v in ipairs(game:GetDescendants()) do
-            if v:IsA("Sound") then
-                mutedSounds[v] = v.Volume
-                v.Volume = 0
-            end
-        end
-        addConnection("MuteSoundDescendantAdded", game.DescendantAdded:Connect(function(v)
-            if muteAllSoundsEnabled and v:IsA("Sound") then
-                mutedSounds[v] = v.Volume
-                v.Volume = 0
-            end
-        end))
-    else
-        disconnectKey("MuteSoundDescendantAdded")
-        for sound, origVol in pairs(mutedSounds) do
-            if sound and sound.Parent then pcall(function() sound.Volume = origVol end) end
-        end
-        mutedSounds = {}
-    end
-end
-
-local function toggleHideMapAndOthers(state)
-    hideMapOthersEnabled = state
-    local char = player.Character
-    local backpack = player:FindFirstChild("Backpack")
-    if state then
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            if v ~= char and not (char and v:IsDescendantOf(char)) and v ~= backpack and not (backpack and v:IsDescendantOf(backpack)) then
-                if v:IsA("BasePart") then
-                    hiddenObjects[v] = v.LocalTransparencyModifier
-                    v.LocalTransparencyModifier = 1
-                end
-            end
-        end
-        addConnection("HideMapDescendantAdded", Workspace.DescendantAdded:Connect(function(v)
-            local curChar = player.Character
-            local curBackpack = player:FindFirstChild("Backpack")
-            if hideMapOthersEnabled and v:IsA("BasePart")
-                and v ~= curChar and not (curChar and v:IsDescendantOf(curChar))
-                and v ~= curBackpack and not (curBackpack and v:IsDescendantOf(curBackpack)) then
-                hiddenObjects[v] = v.LocalTransparencyModifier
-                v.LocalTransparencyModifier = 1
-            end
-        end))
-    else
-        disconnectKey("HideMapDescendantAdded")
-        for obj, originalVal in pairs(hiddenObjects) do
-            if obj and obj.Parent and obj:IsA("BasePart") then obj.LocalTransparencyModifier = originalVal end
-        end
-        hiddenObjects = {}
-    end
-end
-
-local function toggleFixLag(state)
-    fixLagEnabled = state
-    if state then
-        pcall(function()
-            Lighting.GlobalShadows = false
-            Lighting.FogEnd = 9e9; Lighting.FogStart = 9e9
-            Lighting.Brightness = 1
-            Lighting.Technology = Enum.Technology.Compatibility
-        end)
-    else
-        pcall(function()
-            Lighting.GlobalShadows = originalLightingValues.GlobalShadows
-            Lighting.FogEnd = originalLightingValues.FogEnd
-            Lighting.FogStart = originalLightingValues.FogStart
-            Lighting.Brightness = originalLightingValues.Brightness
-            Lighting.Technology = originalLightingValues.Technology
-        end)
-    end
-end
-
-local function rejoinServer()
-    pcall(function()
-        if #Players:GetPlayers() <= 1 then TeleportService:Teleport(game.PlaceId, player)
-        else TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player) end
-    end)
-end
-
-local function toggleAutoPressButton(state)
-    autoPressButtonEnabled = state
-    if state then
-        addTask("AutoPressButtonTask", task.spawn(function()
-            while autoPressButtonEnabled do
-                pcall(function()
-                    local char = player.Character
-                    local root = char and char:FindFirstChild("HumanoidRootPart")
-                    if root then
-                        for _, v in ipairs(Workspace:GetDescendants()) do
-                            if not autoPressButtonEnabled then break end
-                            local pos = v:IsA("BasePart") and v.Position or (v:IsA("PVInstance") and v:GetPivot().Position)
-                            if pos and (root.Position - pos).Magnitude <= autoPressRadius then
-                                if v:IsA("ClickDetector") and fireclickdetector then fireclickdetector(v)
-                                elseif v:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(v) end
-                            end
-                        end
-                    end
-                end)
-                task.wait(math.max(autoPressDelay, 0.05))
-            end
-            activeTasks["AutoPressButtonTask"] = nil
-        end))
-    else
-        cancelTaskKey("AutoPressButtonTask")
-    end
-end
-
-local originalHipHeight
-local function toggleNoclip(state)
-    noclipEnabled = state
-    local character = player.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if state then
-        if humanoid and not originalHipHeight then originalHipHeight = humanoid.HipHeight; humanoid.HipHeight = originalHipHeight + 0.5 end
-        addConnection("NoclipLoop", RunService.Stepped:Connect(function()
-            local char = player.Character
-            if char then
-                for _, part in ipairs(char:GetDescendants()) do
-                    if part:IsA("BasePart") then part.CanCollide = false end
-                end
-            end
-        end))
-    else
-        disconnectKey("NoclipLoop")
-        if humanoid and originalHipHeight then humanoid.HipHeight = originalHipHeight; originalHipHeight = nil end
-    end
-end
-
-local savedTransparencies = {}
-local function toggleInvisibility(state)
-    invisibleEnabled = state
-    if state then
-        savedTransparencies = {}
-        addConnection("InvisLoop", RunService.RenderStepped:Connect(function()
-            local char = player.Character
-            if char then
-                for _, child in ipairs(char:GetDescendants()) do
-                    if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
-                        if savedTransparencies[child] == nil then
-                            savedTransparencies[child] = child.Transparency
-                        end
-                        child.Transparency = 1
-                    end
-                end
-            end
-        end))
-    else
-        disconnectKey("InvisLoop")
-        for child, transp in pairs(savedTransparencies) do
-            if child and child.Parent then child.Transparency = transp end
-        end
-        savedTransparencies = {}
-    end
-end
-
-local function removeFlyInstances(character)
-    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-    if rootPart then
-        local bg = rootPart:FindFirstChild("FlyGyro")
-        local bv = rootPart:FindFirstChild("FlyVelocity")
-        if bg then bg:Destroy() end
-        if bv then bv:Destroy() end
-    end
-end
-
-local function toggleFly(state)
-    flyEnabled = state
-    local character = player.Character
-    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if state then
-        if not character or not rootPart or not humanoid then return end
-        removeFlyInstances(character)
-        humanoid.PlatformStand = true
-        local bg = Instance.new("BodyGyro")
-        bg.Name = "FlyGyro"; bg.P = 9e4; bg.MaxTorque = Vector3.new(9e4, 9e4, 9e4); bg.CFrame = rootPart.CFrame; bg.Parent = rootPart
-        local bv = Instance.new("BodyVelocity")
-        bv.Name = "FlyVelocity"; bv.Velocity = Vector3.zero; bv.MaxForce = Vector3.new(9e4, 9e4, 9e4); bv.Parent = rootPart
-
-        addConnection("FlyLoop", RunService.RenderStepped:Connect(function()
-            if not flyEnabled or not character.Parent or not rootPart.Parent or not humanoid.Parent then
-                removeFlyInstances(character)
-                return
-            end
-            local cam = Workspace.CurrentCamera
-            local moveDir = humanoid.MoveDirection
-            if moveDir.Magnitude > 0 and cam then
-                bv.Velocity = moveDir * flySpeed
-            else
-                bv.Velocity = Vector3.zero
-            end
-            bg.CFrame = cam and cam.CFrame or rootPart.CFrame
-        end))
-    else
-        disconnectKey("FlyLoop")
-        removeFlyInstances(character)
-        if humanoid then humanoid.PlatformStand = false end
-    end
-end
-
-local function toggleInfJump(state)
-    infJumpEnabled = state
-    if state then
-        addConnection("InfJumpRequest", UserInputService.JumpRequest:Connect(function()
-            if infJumpEnabled then
-                local character = player.Character
-                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                if humanoid and humanoid.Health > 0 then
-                    humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-                end
-            end
-        end))
-    else
-        disconnectKey("InfJumpRequest")
-    end
-end
-
-local function createHighlight(character, targetPlayer)
-    if not character then return end
-    local head = character:FindFirstChild("Head")
-    if head and not head:FindFirstChild("H_HUB_NameESP") then
-        local billboard = Instance.new("BillboardGui")
-        billboard.Name = "H_HUB_NameESP"; billboard.Adornee = head; billboard.Size = UDim2.fromOffset(150, 30); billboard.StudsOffset = Vector3.new(0, 2.5, 0); billboard.AlwaysOnTop = true
-        local label = Instance.new("TextLabel")
-        label.Size = UDim2.fromScale(1, 1); label.BackgroundTransparency = 1; label.Text = targetPlayer.DisplayName .. " (@" .. targetPlayer.Name .. ")"
-        label.TextColor3 = espColor; label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.TextScaled = true; label.Font = GLOBAL_FONT; label.Parent = billboard
-        billboard.Parent = head
-    end
-    local highlight = character:FindFirstChild("H_HUB_ESP")
-    if not highlight then
-        highlight = Instance.new("Highlight")
-        highlight.Name = "H_HUB_ESP"; highlight.Adornee = character; highlight.FillTransparency = 0.5; highlight.OutlineColor = Color3.new(1, 1, 1); highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; highlight.Parent = character
-    end
-    highlight.FillColor = espColor
-end
-
-local function removeHighlight(character)
-    if not character then return end
-    local h = character:FindFirstChild("H_HUB_ESP"); if h then h:Destroy() end
-    local head = character:FindFirstChild("Head"); local n = head and head:FindFirstChild("H_HUB_NameESP"); if n then n:Destroy() end
-end
-
-local function updateESP()
-    for _, p in ipairs(Players:GetPlayers()) do if p.Character then removeHighlight(p.Character) end end
-    if not espEnabled then return end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and p.Character then
-            createHighlight(p.Character, p)
-        end
-    end
-end
-
-local function findAllCoins()
-    local coins = {}
-    for _, part in ipairs(Workspace:GetDescendants()) do
-        if part:IsA("BasePart") and part.Name == coinName then coins[#coins + 1] = part end
-    end
-    return coins
-end
-
-addTask("AutoTPTask", task.spawn(function()
-    while true do
-        task.wait(math.max(tpSpeed, 0.05))
-        if tpEnabled then
-            local char = player.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            if char and hum and root and hum.Health > 0 then
-                for _, coin in ipairs(findAllCoins()) do
-                    if not tpEnabled then break end
-                    if coin and coin.Parent and root.Parent then
-                        root.CFrame = CFrame.new(coin.Position + Vector3.new(0, 1, 0))
-                        hum:Move(Vector3.new(1, 0, 0), true); hum.Jump = false
-                        task.wait(math.max(tpSpeed, 0.05))
-                    end
-                end
-            end
-        end
-    end
-end))
-
--- ==========================================
--- GIAO DIỆN CHÍNH (UI)
--- ==========================================
-
-local openUIButton = Instance.new("TextButton")
-openUIButton.Name = "OpenHubButton"
-openUIButton.Size = UDim2.fromOffset(50, 50); openUIButton.Position = UDim2.new(0.02, 0, 0.4, 0); openUIButton.BackgroundColor3 = Color3.fromRGB(25, 25, 30); openUIButton.Text = "HUB"; openUIButton.TextColor3 = Color3.new(1, 1, 1); openUIButton.Font = GLOBAL_FONT; openUIButton.TextSize = 16; openUIButton.Visible = false; openUIButton.Active = true; openUIButton.Draggable = true; openUIButton.ZIndex = 100; openUIButton.Parent = screenGui
-Instance.new("UICorner", openUIButton).CornerRadius = UDim.new(1, 0)
-local openStroke = Instance.new("UIStroke"); openStroke.Thickness = 2; openStroke.Color = Color3.fromRGB(80, 80, 255); openStroke.Parent = openUIButton
-
-local fpsButton = Instance.new("TextButton")
-fpsButton.Name = "FPSDisplayButton"
-fpsButton.Size = UDim2.fromOffset(85, 32); fpsButton.Position = UDim2.new(1, -95, 0.1, 0); fpsButton.BackgroundColor3 = Color3.fromRGB(20, 20, 20); fpsButton.Text = "FPS: --"; fpsButton.TextColor3 = Color3.fromRGB(0, 255, 0); fpsButton.Font = GLOBAL_FONT; fpsButton.TextSize = 14; fpsButton.Visible = false; fpsButton.Active = true; fpsButton.Draggable = true; fpsButton.Parent = screenGui
-Instance.new("UICorner", fpsButton).CornerRadius = UDim.new(0, 6)
-
-local frameCount, lastUpdate = 0, os.clock()
-local function toggleFPSDisplay(state)
-    fpsEnabled = state
-    fpsButton.Visible = state
-    if state then
-        lastUpdate = os.clock()
-        frameCount = 0
-        addConnection("FPSLoop", RunService.RenderStepped:Connect(function()
-            if not fpsButton or not fpsButton.Parent then return end
-            frameCount += 1
-            local now = os.clock()
-            if now - lastUpdate >= 1 then
-                local fps = math.floor(frameCount / (now - lastUpdate))
-                fpsButton.Text = "FPS: " .. fps
-                fpsButton.TextColor3 = fps <= 15 and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 255, 50)
-                frameCount, lastUpdate = 0, now
-            end
-        end))
-    else
-        disconnectKey("FPSLoop")
-    end
-end
-
-local frame = Instance.new("Frame")
-frame.Name = "MainFrame"
-frame.Size = UDim2.fromOffset(410, 340); frame.Position = UDim2.new(0.5, -205, 0.5, -170); frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25); frame.BorderSizePixel = 0; frame.Active = true; frame.Draggable = true; frame.ClipsDescendants = true; frame.Visible = true; frame.ZIndex = 10; frame.Parent = screenGui
-
-local gradientFrame = Instance.new("UIGradient")
-gradientFrame.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(15, 15, 20)),
-    ColorSequenceKeypoint.new(.5, Color3.fromRGB(30, 25, 40)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 20))
-}
-gradientFrame.Parent = frame
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-local frameStroke = Instance.new("UIStroke"); frameStroke.Thickness = 2; frameStroke.Color = Color3.fromRGB(60, 60, 100); frameStroke.Transparency = 0.4; frameStroke.Parent = frame
-
-local titleBar = Instance.new("Frame")
-titleBar.Name = "TitleBar"
-titleBar.Size = UDim2.new(1, 0, 0, 35); titleBar.BackgroundColor3 = Color3.fromRGB(10, 10, 15); titleBar.BackgroundTransparency = .2; titleBar.BorderSizePixel = 0; titleBar.ZIndex = 20; titleBar.Parent = frame
-
-local titleText = Instance.new("TextLabel")
-titleText.Size = UDim2.new(1, -70, 1, 0); titleText.Position = UDim2.new(0, 12, 0, 0); titleText.BackgroundTransparency = 1; titleText.TextColor3 = currentTextColor; titleText.Font = GLOBAL_FONT; titleText.TextSize = 15; titleText.TextXAlignment = Enum.TextXAlignment.Left; titleText.ZIndex = 21; titleText.Parent = titleBar
-table.insert(textElements, titleText)
-
-local minimizeButton = Instance.new("TextButton")
-minimizeButton.Size = UDim2.fromOffset(28, 22); minimizeButton.Position = UDim2.new(1, -62, 0, 6); minimizeButton.BackgroundColor3 = Color3.fromRGB(45, 45, 55); minimizeButton.Text = "-"; minimizeButton.TextColor3 = Color3.new(1, 1, 1); minimizeButton.Font = GLOBAL_FONT; minimizeButton.TextSize = 20; minimizeButton.ZIndex = 22; minimizeButton.Parent = titleBar
-Instance.new("UICorner", minimizeButton).CornerRadius = UDim.new(0, 4)
-
-local closeButton = Instance.new("TextButton")
-closeButton.Size = UDim2.fromOffset(28, 22); closeButton.Position = UDim2.new(1, -30, 0, 6); closeButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50); closeButton.Text = "X"; closeButton.TextColor3 = Color3.new(1, 1, 1); closeButton.Font = GLOBAL_FONT; closeButton.TextSize = 13; closeButton.ZIndex = 22; closeButton.Parent = titleBar
-Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 4)
-
-local sidebar = Instance.new("Frame")
-sidebar.Size = UDim2.new(0, 110, 1, -35); sidebar.Position = UDim2.new(0, 0, 0, 35); sidebar.BackgroundColor3 = Color3.fromRGB(15, 15, 20); sidebar.BackgroundTransparency = .35; sidebar.BorderSizePixel = 0; sidebar.ZIndex = 15; sidebar.Parent = frame
-
-local container = Instance.new("Frame")
-container.Size = UDim2.new(1, -115, 1, -35); container.Position = UDim2.new(0, 115, 0, 35); container.BackgroundTransparency = 1; container.ZIndex = 15; container.Parent = frame
-
-local tabs = {}
-local tabNames = {"Main", "Roll", "ESP", "FixLag", "Misc", "Experimental"}
-for _, name in ipairs(tabNames) do
-    local scroll = Instance.new("ScrollingFrame")
-    scroll.Name = name .. "Tab"
-    scroll.Size = UDim2.new(1, -5, 1, 0); scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0; scroll.ScrollBarThickness = 4; scroll.CanvasSize = UDim2.new(); scroll.Visible = (name == "Main"); scroll.ZIndex = 16; scroll.Parent = container
-
-    local layout = Instance.new("UIListLayout"); layout.SortOrder = Enum.SortOrder.LayoutOrder; layout.Padding = UDim.new(0, 8); layout.Parent = scroll
-    local pad = Instance.new("UIPadding")
-    pad.PaddingTop = UDim.new(0, 6); pad.PaddingBottom = UDim.new(0, 10); pad.PaddingLeft = UDim.new(0, 2); pad.PaddingRight = UDim.new(0, 6); pad.Parent = scroll
-
-    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20)
-    end)
-    tabs[name] = scroll
-end
-
-local function updateButtonVisual(btn, isOn)
-    btn.BackgroundColor3 = isOn and Color3.fromRGB(45, 160, 85) or currentThemeColor
-end
-
-local function applyThemeColor(color)
-    currentThemeColor = color
-    for _, btn in ipairs(themeButtons) do
-        if btn and btn.Parent and not btn:GetAttribute("IsOnState") then btn.BackgroundColor3 = color end
-    end
-end
-
-local function applyBoardColor(baseColor)
-    local r, g, b = baseColor.R * 255, baseColor.G * 255, baseColor.B * 255
-    local dark = Color3.fromRGB(math.clamp(r - 15, 0, 255), math.clamp(g - 15, 0, 255), math.clamp(b - 15, 0, 255))
-    local light = Color3.fromRGB(math.clamp(r + 10, 0, 255), math.clamp(g + 10, 0, 255), math.clamp(b + 10, 0, 255))
-    gradientFrame.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, dark), ColorSequenceKeypoint.new(.5, light), ColorSequenceKeypoint.new(1, dark)}
-    sidebar.BackgroundColor3 = dark
-    titleBar.BackgroundColor3 = Color3.fromRGB(math.clamp(r - 20, 0, 255), math.clamp(g - 20, 0, 255), math.clamp(b - 20, 0, 255))
-end
-
-local function applyTextColor(color)
-    currentTextColor = color
-    for _, txt in ipairs(textElements) do if txt and txt.Parent then txt.TextColor3 = color end end
-end
-
--- Hàm tạo nút nổi ngoài màn hình khi bấm [+]
-local function createFloatingFeatureShortcut(labelKey, stateGetter, callback)
-    local floatBtn = Instance.new("TextButton")
-    floatBtn.Size = UDim2.fromOffset(125, 32)
-    floatBtn.Position = UDim2.new(0.02, 0, 0.55 + math.random() * 0.25, 0)
-    floatBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
-    floatBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    floatBtn.Font = GLOBAL_FONT
-    floatBtn.TextSize = 10
-    floatBtn.Text = labelKey
-    floatBtn.Visible = false
-    floatBtn.Active = true
-    floatBtn.Draggable = true
-    floatBtn.ZIndex = 500
-    floatBtn.Parent = screenGui
-    Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(0, 6)
-    local fs = Instance.new("UIStroke"); fs.Color = Color3.fromRGB(80, 80, 255); fs.Parent = floatBtn
-
-    floatBtn.MouseButton1Click:Connect(function()
-        local newState = not stateGetter()
-        callback(newState)
-    end)
-    return floatBtn
-end
-
-local function createToggleRow(parent, labelKey, initialState, callback, hasPlus)
-    local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
-    local btnWidth = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1)
-    local btn = Instance.new("TextButton"); btn.Size = btnWidth
-    btn.BackgroundColor3 = currentThemeColor; btn.TextColor3 = currentTextColor; btn.Font = GLOBAL_FONT; btn.TextSize = 11; btn.Parent = row
-    table.insert(themeButtons, btn); table.insert(textElements, btn)
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-    local currentState = initialState
-    local floatWidget = nil
-
-    local function setVisualState(newState)
-        currentState = newState
-        local t = translations[currentLang]
-        local txt = (t[labelKey] or labelKey) .. (currentState and " [" .. t.on .. "]" or " [" .. t.off .. "]")
-        btn.Text = txt
-        if floatWidget then
-            floatWidget.Text = t[labelKey] or labelKey
-            floatWidget.BackgroundColor3 = currentState and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
-        end
-        btn:SetAttribute("IsOnState", currentState)
-        updateButtonVisual(btn, currentState)
-    end
-
-    if hasPlus then
-        local plusBtn = Instance.new("TextButton")
-        plusBtn.Size = UDim2.fromOffset(30, 32)
-        plusBtn.Position = UDim2.new(1, -30, 0, 0)
-        plusBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
-        plusBtn.Text = "+"
-        plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        plusBtn.Font = GLOBAL_FONT
-        plusBtn.TextSize = 14
-        plusBtn.Parent = row
-        Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 6)
-
-        floatWidget = createFloatingFeatureShortcut(labelKey, function() return currentState end, function(newState)
-            callback(newState, setVisualState)
-        end)
-
-        plusBtn.MouseButton1Click:Connect(function()
-            floatWidget.Visible = not floatWidget.Visible
-        end)
-    end
-
-    btn.MouseButton1Click:Connect(function()
-        callback(not currentState, setVisualState)
-    end)
-
-    setVisualState(currentState)
-    return btn, function() setVisualState(currentState) end, setVisualState
-end
-
-local function createButtonRow(parent, labelKey, callback, hasPlus)
-    local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
-    local btnWidth = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1)
-    local btn = Instance.new("TextButton"); btn.Size = btnWidth
-    btn.BackgroundColor3 = currentThemeColor; btn.TextColor3 = currentTextColor; btn.Font = GLOBAL_FONT; btn.TextSize = 11; btn.Parent = row
-    table.insert(themeButtons, btn); table.insert(textElements, btn)
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-    local floatWidget = nil
-    if hasPlus then
-        local plusBtn = Instance.new("TextButton")
-        plusBtn.Size = UDim2.fromOffset(30, 32)
-        plusBtn.Position = UDim2.new(1, -30, 0, 0)
-        plusBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
-        plusBtn.Text = "+"
-        plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        plusBtn.Font = GLOBAL_FONT
-        plusBtn.TextSize = 14
-        plusBtn.Parent = row
-        Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 6)
-
-        floatWidget = createFloatingFeatureShortcut(labelKey, function() return false end, function() callback() end)
-        plusBtn.MouseButton1Click:Connect(function() floatWidget.Visible = not floatWidget.Visible end)
-    end
-
-    local function refresh()
-        local txt = translations[currentLang][labelKey] or labelKey
-        btn.Text = txt
-        if floatWidget then floatWidget.Text = txt end
-    end
-    refresh(); btn.MouseButton1Click:Connect(callback)
-    return btn, refresh
-end
-
-local function createInputRow(parent, labelKey, defaultVal, callback, minVal, maxVal)
-    local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Parent = parent
-    local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(.55, 0, 1, 0); lbl.BackgroundTransparency = 1; lbl.TextColor3 = currentTextColor; lbl.Font = GLOBAL_FONT; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
-    table.insert(textElements, lbl)
-    local box = Instance.new("TextBox"); box.Size = UDim2.new(.43, 0, 1, 0); box.Position = UDim2.new(.57, 0, 0, 0); box.BackgroundColor3 = currentThemeColor; box.TextColor3 = currentTextColor; box.Font = GLOBAL_FONT; box.TextSize = 11; box.Text = tostring(defaultVal); box.Parent = row
-    table.insert(themeButtons, box); table.insert(textElements, box)
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-
-    box.FocusLost:Connect(function()
-        local val = tonumber(box.Text)
-        if val and val == val and val ~= math.huge and val ~= -math.huge then
-            if minVal and val < minVal then val = minVal end
-            if maxVal and val > maxVal then val = maxVal end
-            box.Text = tostring(val)
-            callback(val, box)
-        else
-            box.Text = tostring(defaultVal)
-            callback(defaultVal, box)
-        end
-    end)
-
-    local function refresh() lbl.Text = translations[currentLang][labelKey] or labelKey end
-    refresh(); return row, refresh, box
-end
-
-local mainTab = tabs.Main
-local rollTab = tabs.Roll
-local refreshFuncs = {}
-
-local function addToggle(parent, key, state, callback, hasPlus)
-    local btn, r, setVis = createToggleRow(parent, key, state, callback, hasPlus)
-    table.insert(refreshFuncs, r)
-    return btn, setVis
-end
-local function addInput(parent, key, value, callback, minVal, maxVal)
-    local _, r, box = createInputRow(parent, key, value, callback, minVal, maxVal)
-    table.insert(refreshFuncs, r)
-    return box
-end
-local function addButton(parent, key, callback, hasPlus)
-    local _, r = createButtonRow(parent, key, callback, hasPlus)
-    table.insert(refreshFuncs, r)
+do
+	local origData = {}
+
+	function Hub:RestoreHitboxes()
+		for userId, data in pairs(origData) do
+			local targetPlayer = Players:GetPlayerByUserId(userId)
+			local hrp = targetPlayer and targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				pcall(function()
+					if data.Size then hrp.Size = data.Size end
+					if data.Transparency ~= nil then hrp.Transparency = data.Transparency end
+					if data.CanCollide ~= nil then hrp.CanCollide = data.CanCollide end
+					if data.Material then hrp.Material = data.Material end
+					if data.Color then hrp.Color = data.Color end
+					local box = hrp:FindFirstChild("H_HUB_HitboxBox")
+					if box then box:Destroy() end
+				end)
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player and p.Character then
+				local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+				local box = hrp and hrp:FindFirstChild("H_HUB_HitboxBox")
+				if box then pcall(function() box:Destroy() end) end
+			end
+		end
+		origData = {}
+	end
+
+	function Hub:UpdateHitboxes()
+		if not self.State.hitboxShowEnabled and not self.State.hitboxExpandEnabled then
+			self:RestoreHitboxes()
+			return
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player and p.Character then
+				local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+				if hrp and hrp:IsA("BasePart") then
+					if not origData[p.UserId] then
+						origData[p.UserId] = {
+							Size = hrp.Size,
+							Transparency = hrp.Transparency,
+							CanCollide = hrp.CanCollide,
+							Material = hrp.Material,
+							Color = hrp.Color
+						}
+					end
+					local orig = origData[p.UserId]
+					if self.State.hitboxExpandEnabled then
+						hrp.Size = Vector3.new(self.Config.hitboxSize, self.Config.hitboxSize, self.Config.hitboxSize)
+						hrp.CanCollide = false
+					else
+						if orig and orig.Size then hrp.Size = orig.Size end
+						if orig and orig.CanCollide ~= nil then hrp.CanCollide = orig.CanCollide end
+					end
+					local box = hrp:FindFirstChild("H_HUB_HitboxBox")
+					if self.State.hitboxShowEnabled then
+						hrp.Transparency = self.Config.hitboxTransparency
+						hrp.Color = self.Config.hitboxColor
+						hrp.Material = Enum.Material.ForceField
+						if not box then
+							box = Instance.new("SelectionBox")
+							box.Name = "H_HUB_HitboxBox"
+							box.Adornee = hrp
+							box.Color3 = Color3.fromRGB(255, 255, 255)
+							box.LineThickness = 0.05
+							box.Parent = hrp
+						end
+					else
+						if orig then
+							if orig.Transparency ~= nil then hrp.Transparency = orig.Transparency end
+							if orig.Material then hrp.Material = orig.Material end
+							if orig.Color then hrp.Color = orig.Color end
+						end
+						if box then box:Destroy() end
+					end
+				end
+			end
+		end
+	end
+
+	function Hub:ToggleHitbox(mode, state)
+		if mode == "show" then
+			self.State.hitboxShowEnabled = state
+		elseif mode == "expand" then
+			self.State.hitboxExpandEnabled = state
+		end
+		if self.State.hitboxShowEnabled or self.State.hitboxExpandEnabled then
+			self:AddConn("HitboxLoop", RunService.RenderStepped:Connect(function()
+				pcall(function() Hub:UpdateHitboxes() end)
+			end))
+			pcall(function() self:UpdateHitboxes() end)
+		else
+			self:DelConn("HitboxLoop")
+			self:RestoreHitboxes()
+		end
+	end
+
+	Hub:AddConn("HitboxPlayerRemoving", Players.PlayerRemoving:Connect(function(p)
+		if p then origData[p.UserId] = nil end
+	end))
 end
 
 -- ==========================================
--- TAB ROLL & BẢNG CHỌN NHIỀU SỨC MẠNH [^]
+-- KHỐI 2: CẢNH BÁO AN TOÀN, SERVER HOP & ANTIBAN
 -- ==========================================
+do
+	local pendingOk, pendingCancel, alertAction = nil, nil, nil
 
--- MỤC B — NÚT AUTO ROLL
-local _, setAutoRollVisual = addToggle(rollTab, "autoRollBtn", autoRollEnabled, function(v)
-    -- toggleAutoRoll tự cập nhật giao diện để tránh nút hiện BẬT khi nhân vật đã chết.
-    toggleAutoRoll(v)
-end, true)
-autoRollRefreshUI = setAutoRollVisual
+	local banPopup = Instance.new("Frame")
+	banPopup.Size = UDim2.fromOffset(340, 150)
+	banPopup.Position = UDim2.new(0.5, -170, 0.35, -75)
+	banPopup.BackgroundColor3 = Color3.fromRGB(25, 20, 25)
+	banPopup.BorderSizePixel = 0
+	banPopup.Visible = false
+	banPopup.ZIndex = 99999
+	banPopup.Parent = screenGui
+	Instance.new("UICorner", banPopup).CornerRadius = UDim.new(0, 10)
+	local bwStroke = Instance.new("UIStroke"); bwStroke.Color = Color3.fromRGB(255, 50, 50); bwStroke.Thickness = 2; bwStroke.Parent = banPopup
 
-addButton(rollTab, "rollOnceBtn", function() fireGenerateAttackRandom() end, true)
+	local bwTitle = Instance.new("TextLabel")
+	bwTitle.Size = UDim2.new(1, 0, 0, 35); bwTitle.BackgroundTransparency = 1; bwTitle.Text = "⚠️ CẢNH BÁO: BẠN CÓ THỂ BỊ BAN"
+	bwTitle.TextColor3 = Color3.fromRGB(255, 60, 60); bwTitle.Font = Hub.Font; bwTitle.TextSize = 13; bwTitle.Parent = banPopup
 
-local rollTargetRow = Instance.new("Frame"); rollTargetRow.Size = UDim2.new(1, 0, 0, 34); rollTargetRow.BackgroundTransparency = 1; rollTargetRow.Parent = rollTab
-local rollTargetLabel = Instance.new("TextLabel"); rollTargetLabel.Size = UDim2.new(1, -40, 1, 0); rollTargetLabel.BackgroundTransparency = 1; rollTargetLabel.TextColor3 = currentTextColor; rollTargetLabel.Font = GLOBAL_FONT; rollTargetLabel.TextSize = 11; rollTargetLabel.TextXAlignment = Enum.TextXAlignment.Left; rollTargetLabel.TextWrapped = true; rollTargetLabel.Parent = rollTargetRow
-table.insert(textElements, rollTargetLabel)
+	local bwDesc = Instance.new("TextLabel")
+	bwDesc.Size = UDim2.new(1, -20, 0, 55); bwDesc.Position = UDim2.new(0, 10, 0, 35); bwDesc.BackgroundTransparency = 1
+	bwDesc.Text = ""; bwDesc.TextColor3 = Color3.fromRGB(255, 255, 255); bwDesc.Font = Hub.Font; bwDesc.TextSize = 11; bwDesc.TextWrapped = true; bwDesc.Parent = banPopup
 
-local function updateRollTargetText()
-    local selectedNames = {}
-    for _, name in ipairs(allRngAttacks) do
-        if selectedAttacksMap[name] then table.insert(selectedNames, name) end
-    end
-    local prefix = translations[currentLang]["rollTargetLabel"] or "Đã chọn: "
-    if #selectedNames == 0 then
-        rollTargetLabel.Text = prefix .. "Chưa chọn (Quay tự do)"
-    elseif #selectedNames <= 2 then
-        rollTargetLabel.Text = prefix .. table.concat(selectedNames, ", ")
-    else
-        rollTargetLabel.Text = prefix .. #selectedNames .. " sức mạnh"
-    end
+	local bwBtnConfirm = Instance.new("TextButton")
+	bwBtnConfirm.Size = UDim2.new(0, 145, 0, 30); bwBtnConfirm.Position = UDim2.new(0, 15, 1, -40); bwBtnConfirm.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+	bwBtnConfirm.Text = "Bật luôn"; bwBtnConfirm.TextColor3 = Color3.fromRGB(255, 255, 255); bwBtnConfirm.Font = Hub.Font; bwBtnConfirm.TextSize = 12; bwBtnConfirm.Parent = banPopup
+	Instance.new("UICorner", bwBtnConfirm).CornerRadius = UDim.new(0, 6)
+
+	local bwBtnCancel = Instance.new("TextButton")
+	bwBtnCancel.Size = UDim2.new(0, 145, 0, 30); bwBtnCancel.Position = UDim2.new(1, -160, 1, -40); bwBtnCancel.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+	bwBtnCancel.Text = "Thôi (Tắt)"; bwBtnCancel.TextColor3 = Color3.fromRGB(255, 255, 255); bwBtnCancel.Font = Hub.Font; bwBtnCancel.TextSize = 12; bwBtnCancel.Parent = banPopup
+	Instance.new("UICorner", bwBtnCancel).CornerRadius = UDim.new(0, 6)
+
+	bwBtnConfirm.MouseButton1Click:Connect(function()
+		banPopup.Visible = false
+		if pendingOk then local fn = pendingOk; pendingOk, pendingCancel = nil, nil; fn(true) end
+	end)
+	bwBtnCancel.MouseButton1Click:Connect(function()
+		banPopup.Visible = false
+		if pendingCancel then local fn = pendingCancel; pendingOk, pendingCancel = nil, nil; fn() end
+	end)
+
+	function Hub:CheckSafety(kind, val, okCb, cancelCb)
+		if (kind == "walk" and val > 50) or (kind == "jump" and val > 30) then
+			banPopup.Visible = true
+			bwDesc.Text = "Cảnh báo: " .. (kind == "walk" and ("Tốc độ đi (" .. val .. " > 50)") or ("Độ cao nhảy (" .. val .. " > 30)")) .. ". Bạn có thể bị ban!"
+			pendingOk, pendingCancel = okCb, cancelCb
+			return false
+		end
+		okCb(true)
+		return true
+	end
+
+	function Hub:ServerHop()
+		task.spawn(function()
+			local placeId = game.PlaceId
+			local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100"
+			local ok, res = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
+			if ok and res and res.data then
+				for _, srv in ipairs(res.data) do
+					if srv.id ~= game.JobId and srv.playing >= 5 and srv.playing < srv.maxPlayers then
+						pcall(function() TeleportService:TeleportToPlaceInstance(placeId, srv.id, player) end)
+						return
+					end
+				end
+			end
+			pcall(function() TeleportService:Teleport(placeId, player) end)
+		end)
+	end
+
+	function Hub:Rejoin()
+		pcall(function()
+			if #Players:GetPlayers() <= 1 then TeleportService:Teleport(game.PlaceId, player)
+			else TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player) end
+		end)
+	end
+
+	local alertPopup = Instance.new("Frame")
+	alertPopup.Size = UDim2.fromOffset(320, 140)
+	alertPopup.Position = UDim2.new(0.5, -160, 0.3, -70)
+	alertPopup.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+	alertPopup.BorderSizePixel = 0
+	alertPopup.Visible = false
+	alertPopup.ZIndex = 99999
+	alertPopup.Parent = screenGui
+	Instance.new("UICorner", alertPopup).CornerRadius = UDim.new(0, 10)
+	local aStroke = Instance.new("UIStroke"); aStroke.Color = Color3.fromRGB(255, 100, 100); aStroke.Thickness = 2; aStroke.Parent = alertPopup
+
+	local alertTitle = Instance.new("TextLabel")
+	alertTitle.Size = UDim2.new(1, 0, 0, 35); alertTitle.BackgroundTransparency = 1; alertTitle.Text = "⚠️ CẢNH BÁO BẢO MẬT"
+	alertTitle.TextColor3 = Color3.fromRGB(255, 80, 80); alertTitle.Font = Hub.Font; alertTitle.TextSize = 14; alertTitle.Parent = alertPopup
+
+	local alertDesc = Instance.new("TextLabel")
+	alertDesc.Size = UDim2.new(1, -20, 0, 50); alertDesc.Position = UDim2.new(0, 10, 0, 35); alertDesc.BackgroundTransparency = 1
+	alertDesc.Text = ""; alertDesc.TextColor3 = Color3.fromRGB(255, 255, 255); alertDesc.Font = Hub.Font; alertDesc.TextSize = 12; alertDesc.TextWrapped = true; alertDesc.Parent = alertPopup
+
+	local btnNow = Instance.new("TextButton")
+	btnNow.Size = UDim2.new(0, 135, 0, 30); btnNow.Position = UDim2.new(0, 15, 1, -40); btnNow.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+	btnNow.Text = "Chuyển ngay"; btnNow.TextColor3 = Color3.fromRGB(255, 255, 255); btnNow.Font = Hub.Font; btnNow.TextSize = 12; btnNow.Parent = alertPopup
+	Instance.new("UICorner", btnNow).CornerRadius = UDim.new(0, 6)
+
+	local btnIgnore = Instance.new("TextButton")
+	btnIgnore.Size = UDim2.new(0, 135, 0, 30); btnIgnore.Position = UDim2.new(1, -150, 1, -40); btnIgnore.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
+	btnIgnore.Text = "Kệ"; btnIgnore.TextColor3 = Color3.fromRGB(255, 255, 255); btnIgnore.Font = Hub.Font; btnIgnore.TextSize = 12; btnIgnore.Parent = alertPopup
+	Instance.new("UICorner", btnIgnore).CornerRadius = UDim.new(0, 6)
+
+	btnNow.MouseButton1Click:Connect(function()
+		alertPopup.Visible = false
+		Hub:DelTask("AlertCountdownTask")
+		if alertAction then alertAction() end
+	end)
+	btnIgnore.MouseButton1Click:Connect(function()
+		alertPopup.Visible = false
+		Hub:DelTask("AlertCountdownTask")
+	end)
+
+	local function showAlert(tStr, dStr, cb, sec)
+		alertTitle.Text = tStr
+		alertDesc.Text = dStr
+		alertAction = cb
+		alertPopup.Visible = true
+		if sec then
+			Hub:AddTask("AlertCountdownTask", task.spawn(function()
+				for i = sec, 1, -1 do
+					if not alertPopup.Visible then break end
+					alertDesc.Text = dStr .. " (" .. i .. "s)"
+					task.wait(1)
+				end
+				if alertPopup.Visible then
+					alertPopup.Visible = false
+					if alertAction then alertAction() end
+				end
+				Hub.Tasks["AlertCountdownTask"] = nil
+			end))
+		end
+	end
+
+	local function isAdminOrDev(p)
+		if not p then return false end
+		local ok, inGrp = pcall(function() return p:IsInGroup(12000000) end)
+		if ok and inGrp then return true end
+		if p.UserId == game.CreatorId then return true end
+		local n, d = p.Name:lower(), p.DisplayName:lower()
+		return n:find("admin") or n:find("owner") or n:find("developer") or d:find("admin") or d:find("owner") or d:find("dev")
+	end
+
+	Hub:AddTask("AutoHopLoop", task.spawn(function()
+		while true do
+			task.wait(1170)
+			if Hub.State.autoServerHopEnabled then
+				showAlert("⚠️ CHUYỂN SERVER ĐỊNH KỲ", "Sắp chuyển sang server mới để tránh quét bảo mật!", function() Hub:ServerHop() end, 30)
+			else
+				task.wait(30)
+			end
+		end
+	end))
+
+	Hub:AddTask("AdminLoop", task.spawn(function()
+		while true do
+			task.wait(5)
+			if Hub.State.adminDetectorEnabled then
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= player and isAdminOrDev(p) then
+						showAlert("🚨 PHÁT HIỆN ADMIN TRONG SERVER!", "Có admin (" .. p.Name .. ") trong server. Đang chuẩn bị chuyển...", function() Hub:ServerHop() end, 10)
+						break
+					end
+				end
+			end
+		end
+	end))
 end
-updateRollTargetText()
-table.insert(refreshFuncs, updateRollTargetText)
-
-local arrowBtn = Instance.new("TextButton")
-arrowBtn.Size = UDim2.fromOffset(32, 32); arrowBtn.Position = UDim2.new(1, -32, 0, 1); arrowBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 110); arrowBtn.Text = "^"; arrowBtn.TextColor3 = Color3.new(1, 1, 1); arrowBtn.Font = GLOBAL_FONT; arrowBtn.TextSize = 16; arrowBtn.Parent = rollTargetRow
-Instance.new("UICorner", arrowBtn).CornerRadius = UDim.new(0, 6)
-
-local selectorPopup = Instance.new("Frame")
-selectorPopup.Size = UDim2.fromOffset(290, 260); selectorPopup.Position = UDim2.new(0.5, -145, 0.5, -130); selectorPopup.BackgroundColor3 = Color3.fromRGB(18, 18, 25); selectorPopup.BorderSizePixel = 0; selectorPopup.Visible = false; selectorPopup.ZIndex = 800; selectorPopup.Parent = screenGui
-Instance.new("UICorner", selectorPopup).CornerRadius = UDim.new(0, 8)
-local sfStroke = Instance.new("UIStroke"); sfStroke.Color = Color3.fromRGB(90, 90, 255); sfStroke.Thickness = 2; sfStroke.Parent = selectorPopup
-
-local selHeader = Instance.new("TextLabel")
-selHeader.Size = UDim2.new(1, -40, 0, 32); selHeader.Position = UDim2.new(0, 10, 0, 0); selHeader.BackgroundTransparency = 1; selHeader.Text = "Chọn Nhiều Sức Mạnh Mục Tiêu"; selHeader.TextColor3 = Color3.fromRGB(255, 255, 255); selHeader.Font = GLOBAL_FONT; selHeader.TextSize = 12; selHeader.Parent = selectorPopup
-table.insert(textElements, selHeader)
-table.insert(refreshFuncs, function() selHeader.Text = translations[currentLang]["selectorHeader"] end)
-
-local selClose = Instance.new("TextButton")
-selClose.Size = UDim2.fromOffset(26, 22); selClose.Position = UDim2.new(1, -30, 0, 5); selClose.BackgroundColor3 = Color3.fromRGB(200, 50, 50); selClose.Text = "X"; selClose.TextColor3 = Color3.new(1, 1, 1); selClose.Font = GLOBAL_FONT; selClose.TextSize = 12; selClose.Parent = selectorPopup
-Instance.new("UICorner", selClose).CornerRadius = UDim.new(0, 4)
-selClose.MouseButton1Click:Connect(function() selectorPopup.Visible = false end)
-
-local selectorScroll = Instance.new("ScrollingFrame")
-selectorScroll.Size = UDim2.new(1, -12, 1, -72); selectorScroll.Position = UDim2.new(0, 6, 0, 34); selectorScroll.BackgroundTransparency = 1; selectorScroll.BorderSizePixel = 0; selectorScroll.ScrollBarThickness = 4; selectorScroll.Parent = selectorPopup
-
-local selLayout = Instance.new("UIListLayout"); selLayout.SortOrder = Enum.SortOrder.LayoutOrder; selLayout.Padding = UDim.new(0, 4); selLayout.Parent = selectorScroll
-selLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-    selectorScroll.CanvasSize = UDim2.new(0, 0, 0, selLayout.AbsoluteContentSize.Y + 10)
-end)
-
-local choiceButtonsMap = {}
-local clearSelBtn = Instance.new("TextButton")
-clearSelBtn.Size = UDim2.new(1, -12, 0, 28); clearSelBtn.Position = UDim2.new(0, 6, 1, -32); clearSelBtn.BackgroundColor3 = Color3.fromRGB(70, 40, 40); clearSelBtn.Text = "Bỏ chọn tất cả"; clearSelBtn.TextColor3 = Color3.new(1, 1, 1); clearSelBtn.Font = GLOBAL_FONT; clearSelBtn.TextSize = 11; clearSelBtn.Parent = selectorPopup
-Instance.new("UICorner", clearSelBtn).CornerRadius = UDim.new(0, 5)
-table.insert(textElements, clearSelBtn)
-table.insert(refreshFuncs, function() clearSelBtn.Text = translations[currentLang]["clearAllSelection"] end)
-
-local function syncChoiceButtonsVisual()
-    for atkName, btn in pairs(choiceButtonsMap) do
-        if selectedAttacksMap[atkName] then
-            btn.BackgroundColor3 = Color3.fromRGB(45, 160, 85)
-            btn.Text = "✔ " .. atkName
-        else
-            btn.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
-            btn.Text = atkName
-        end
-    end
-end
-
-clearSelBtn.MouseButton1Click:Connect(function()
-    selectedAttacksMap = {}
-    syncChoiceButtonsVisual()
-    updateRollTargetText()
-end)
-
-for _, atkName in ipairs(allRngAttacks) do
-    local choiceBtn = Instance.new("TextButton")
-    choiceBtn.Size = UDim2.new(1, 0, 0, 28); choiceBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 45); choiceBtn.TextColor3 = Color3.fromRGB(255, 255, 255); choiceBtn.Font = GLOBAL_FONT; choiceBtn.TextSize = 11; choiceBtn.Text = atkName; choiceBtn.Parent = selectorScroll
-    Instance.new("UICorner", choiceBtn).CornerRadius = UDim.new(0, 5)
-    choiceButtonsMap[atkName] = choiceBtn
-
-    choiceBtn.MouseButton1Click:Connect(function()
-        selectedAttacksMap[atkName] = not selectedAttacksMap[atkName]
-        syncChoiceButtonsVisual()
-        updateRollTargetText()
-    end)
-end
-
-syncChoiceButtonsVisual()
-arrowBtn.MouseButton1Click:Connect(function() selectorPopup.Visible = not selectorPopup.Visible end)
-
--- ==========================================
--- TAB CHÍNH & TÍNH NĂNG KÈM [+]
--- ==========================================
-
-addInput(mainTab, "tpSpd", tpSpeed, function(v) tpSpeed = v end, 0.05, 5)
-addToggle(mainTab, "tpBtn", tpEnabled, function(v, setVis) tpEnabled = v; if setVis then setVis(v) end end, true)
-
-addInput(mainTab, "walkSpd", walkSpeed, function(v, box)
-    checkSafetyThreshold("walk", v, function(allowed)
-        if allowed then
-            walkSpeed = v
-            if walkEnabled then
-                local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                if h then h.WalkSpeed = v end
-            end
-        end
-    end, function() box.Text = tostring(walkSpeed) end)
-end, 16, 200)
-
-local originalWalkSpeed = 16
-addToggle(mainTab, "walkBtn", walkEnabled, function(v, setVis)
-    if v then
-        checkSafetyThreshold("walk", walkSpeed, function(allowed)
-            if allowed then
-                walkEnabled = true; if setVis then setVis(true) end
-                local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                if h then originalWalkSpeed = h.WalkSpeed end
-                addConnection("WalkSpeedLoop", RunService.RenderStepped:Connect(function()
-                    local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                    if hum and hum.Health > 0 then hum.WalkSpeed = walkSpeed end
-                end))
-            end
-        end, function() walkEnabled = false; if setVis then setVis(false) end end)
-    else
-        walkEnabled = false; if setVis then setVis(false) end
-        disconnectKey("WalkSpeedLoop")
-        local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-        if h then h.WalkSpeed = originalWalkSpeed end
-    end
-end, true)
-
-addInput(mainTab, "jumpSpd", jumpPower, function(v, box)
-    checkSafetyThreshold("jump", v, function(allowed)
-        if allowed then
-            jumpPower = v
-            local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-            if jumpEnabled and h then h.UseJumpPower = true; h.JumpPower = v end
-        end
-    end, function() box.Text = tostring(jumpPower) end)
-end, 5, 200)
-
-local originalJumpPower = 50
-local originalUseJumpPower = false
-addToggle(mainTab, "jumpBtn", jumpEnabled, function(v, setVis)
-    if v then
-        checkSafetyThreshold("jump", jumpPower, function(allowed)
-            if allowed then
-                jumpEnabled = true; if setVis then setVis(true) end
-                local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                if h then originalJumpPower = h.JumpPower; originalUseJumpPower = h.UseJumpPower end
-                addConnection("JumpPowerLoop", RunService.RenderStepped:Connect(function()
-                    local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                    if hum and hum.Health > 0 then hum.UseJumpPower = true; hum.JumpPower = jumpPower end
-                end))
-            end
-        end, function() jumpEnabled = false; if setVis then setVis(false) end end)
-    else
-        jumpEnabled = false; if setVis then setVis(false) end
-        disconnectKey("JumpPowerLoop")
-        local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-        if h then h.UseJumpPower = originalUseJumpPower; h.JumpPower = originalJumpPower end
-    end
-end, true)
-
-addInput(mainTab, "flySpd", flySpeed, function(v) flySpeed = v end, 10, 500)
-addToggle(mainTab, "flyBtn", flyEnabled, function(v, setVis) toggleFly(v); if setVis then setVis(v) end end, true)
-addInput(mainTab, "gravSpd", customGravity, function(v) customGravity = v; if gravityEnabled then Workspace.Gravity = v end end, 0, 500)
-
-addToggle(mainTab, "gravBtn", gravityEnabled, function(v, setVis)
-    gravityEnabled = v; if setVis then setVis(v) end
-    if v then
-        addConnection("GravityLoop", RunService.RenderStepped:Connect(function() Workspace.Gravity = customGravity end))
-    else
-        disconnectKey("GravityLoop")
-        Workspace.Gravity = 196.2
-    end
-end, true)
-
-addToggle(mainTab, "noclipBtn", noclipEnabled, function(v, setVis) toggleNoclip(v); if setVis then setVis(v) end end, true)
-addToggle(mainTab, "invisBtn", invisibleEnabled, function(v, setVis) toggleInvisibility(v); if setVis then setVis(v) end end, true)
-addToggle(mainTab, "infJumpBtn", infJumpEnabled, function(v, setVis) toggleInfJump(v); if setVis then setVis(v) end end, true)
-addButton(mainTab, "autoEquipBtn", equipItemsOnce, true)
-addInput(mainTab, "autoPressRadiusLabel", autoPressRadius, function(v) autoPressRadius = v end, 5, 100)
-addInput(mainTab, "autoPressDelayLabel", autoPressDelay, function(v) autoPressDelay = v end, 0.05, 5)
-addToggle(mainTab, "autoPressBtn", autoPressButtonEnabled, function(v, setVis) toggleAutoPressButton(v); if setVis then setVis(v) end end, true)
-
-local godRow = Instance.new("Frame"); godRow.Size = UDim2.new(1, 0, 0, 36); godRow.BackgroundTransparency = 1; godRow.Parent = mainTab
-local godButton = Instance.new("TextButton"); godButton.Size = UDim2.fromScale(1, 1); godButton.BackgroundColor3 = Color3.fromRGB(180, 40, 40); godButton.TextColor3 = Color3.new(1, 1, 1); godButton.Font = GLOBAL_FONT; godButton.TextSize = 12; godButton.Parent = godRow
-Instance.new("UICorner", godButton).CornerRadius = UDim.new(0, 6)
-godButton.MouseButton1Click:Connect(function()
-    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/Rawbr10/Roblox-Scripts/refs/heads/main/God%20Mode%20Script%20Universal"))() end)
-end)
-
-local espTab = tabs.ESP
-addToggle(espTab, "espBtn", espEnabled, function(v, setVis) espEnabled = v; if setVis then setVis(v) end; updateESP() end, true)
-addToggle(espTab, "fpsBtn", fpsEnabled, function(v, setVis) toggleFPSDisplay(v); if setVis then setVis(v) end end, true)
-
-local espColorLabel = Instance.new("TextLabel"); espColorLabel.Size = UDim2.new(1, 0, 0, 20); espColorLabel.BackgroundTransparency = 1; espColorLabel.TextColor3 = currentTextColor; espColorLabel.Font = GLOBAL_FONT; espColorLabel.TextSize = 11; espColorLabel.TextXAlignment = Enum.TextXAlignment.Left; espColorLabel.Parent = espTab
-table.insert(textElements, espColorLabel)
-
-local espPalette = Instance.new("Frame"); espPalette.Size = UDim2.new(1, 0, 0, 28); espPalette.BackgroundTransparency = 1; espPalette.Parent = espTab
-local espColors = {Color3.fromRGB(255, 50, 50), Color3.fromRGB(50, 255, 50), Color3.fromRGB(50, 150, 255), Color3.fromRGB(255, 255, 50), Color3.fromRGB(255, 50, 255), Color3.fromRGB(255, 255, 255)}
-for i, col in ipairs(espColors) do
-    local b = Instance.new("TextButton"); b.Size = UDim2.fromOffset(28, 28); b.Position = UDim2.new(0, (i - 1) * 34, 0, 0); b.BackgroundColor3 = col; b.Text = ""; b.Parent = espPalette
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    b.MouseButton1Click:Connect(function() espColor = col; updateESP() end)
-end
-
-local fixTab = tabs.FixLag
-addToggle(fixTab, "fixLagBtn", fixLagEnabled, function(v, setVis) toggleFixLag(v); if setVis then setVis(v) end end, true)
-addToggle(fixTab, "hideMapBtn", hideMapOthersEnabled, function(v, setVis) toggleHideMapAndOthers(v); if setVis then setVis(v) end end, true)
-addToggle(fixTab, "muteSoundsBtn", muteAllSoundsEnabled, function(v, setVis) toggleMuteAllSounds(v); if setVis then setVis(v) end end, true)
-
-local miscTab = tabs.Misc
-local function addLabel(parent, key)
-    local l = Instance.new("TextLabel"); l.Size = UDim2.new(1, 0, 0, 18); l.BackgroundTransparency = 1; l.TextColor3 = currentTextColor; l.Font = GLOBAL_FONT; l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = parent
-    table.insert(textElements, l)
-    local function refresh() l.Text = translations[currentLang][key] or key end
-    refresh(); return l, refresh
-end
-local _, rBoard = addLabel(miscTab, "boardColorLabel"); table.insert(refreshFuncs, rBoard)
-
-local function addPalette(parent, colors, callback)
-    local pal = Instance.new("Frame"); pal.Size = UDim2.new(1, 0, 0, 28); pal.BackgroundTransparency = 1; pal.Parent = parent
-    for i, col in ipairs(colors) do
-        local b = Instance.new("TextButton"); b.Size = UDim2.fromOffset(28, 28); b.Position = UDim2.new(0, (i - 1) * 34, 0, 0); b.BackgroundColor3 = col; b.Text = ""; b.Parent = pal
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        b.MouseButton1Click:Connect(function() callback(col) end)
-    end
-end
-
-addPalette(miscTab, {Color3.fromRGB(20, 20, 25), Color3.fromRGB(40, 20, 20), Color3.fromRGB(20, 40, 20), Color3.fromRGB(20, 25, 40), Color3.fromRGB(40, 30, 20)}, applyBoardColor)
-
-local _, rTheme = addLabel(miscTab, "themeLabel"); table.insert(refreshFuncs, rTheme)
-addPalette(miscTab, {Color3.fromRGB(35, 35, 45), Color3.fromRGB(50, 40, 80), Color3.fromRGB(30, 60, 90), Color3.fromRGB(70, 30, 40), Color3.fromRGB(30, 70, 50)}, applyThemeColor)
-
-local _, rText = addLabel(miscTab, "textLabel"); table.insert(refreshFuncs, rText)
-addPalette(miscTab, {Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 220, 100), Color3.fromRGB(100, 255, 200), Color3.fromRGB(255, 150, 200)}, applyTextColor)
-
-addToggle(miscTab, "autoHopBtn", autoServerHopEnabled, function(v, setVis) autoServerHopEnabled = v; if setVis then setVis(v) end end, true)
-addToggle(miscTab, "adminDetectBtn", adminDetectorEnabled, function(v, setVis) adminDetectorEnabled = v; if setVis then setVis(v) end end, true)
-
-local _, rLang = addLabel(miscTab, "langLabel"); table.insert(refreshFuncs, rLang)
-local langFrame = Instance.new("Frame"); langFrame.Size = UDim2.new(1, 0, 0, 30); langFrame.BackgroundTransparency = 1; langFrame.Parent = miscTab
-local btnEnglish = Instance.new("TextButton"); btnEnglish.Size = UDim2.new(.48, 0, 1, 0); btnEnglish.BackgroundColor3 = currentThemeColor; btnEnglish.TextColor3 = currentTextColor; btnEnglish.Font = GLOBAL_FONT; btnEnglish.TextSize = 11; btnEnglish.Text = "English"; btnEnglish.Parent = langFrame
-local btnVietnamese = btnEnglish:Clone(); btnVietnamese.Position = UDim2.new(.52, 0, 0, 0); btnVietnamese.Text = "Tiếng Việt"; btnVietnamese.Parent = langFrame
-for _, b in ipairs({btnEnglish, btnVietnamese}) do
-    table.insert(themeButtons, b); table.insert(textElements, b)
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-end
-
-local serverFrame = Instance.new("Frame"); serverFrame.Size = UDim2.new(1, 0, 0, 32); serverFrame.BackgroundTransparency = 1; serverFrame.Parent = miscTab
-local rejoinButton = btnEnglish:Clone(); rejoinButton.Size = UDim2.new(.48, 0, 1, 0); rejoinButton.Position = UDim2.new(); rejoinButton.Parent = serverFrame
-local serverHopButton = btnVietnamese:Clone(); serverHopButton.Size = UDim2.new(.48, 0, 1, 0); serverHopButton.Position = UDim2.new(.52, 0, 0, 0); serverHopButton.Parent = serverFrame
-for _, b in ipairs({rejoinButton, serverHopButton}) do table.insert(themeButtons, b); table.insert(textElements, b) end
-rejoinButton.MouseButton1Click:Connect(rejoinServer)
-serverHopButton.MouseButton1Click:Connect(serverHopFiltered)
-
-local tabButtons = {}
-local tabTextKeys = {Main = "tabMain", Roll = "tabRoll", ESP = "tabEsp", FixLag = "tabFixLag", Misc = "tabMisc", Experimental = "tabExperimental"}
-local y = 10
-for i, name in ipairs(tabNames) do
-    local b = Instance.new("TextButton"); b.Size = UDim2.new(1, -16, 0, 32); b.Position = UDim2.new(0, 8, 0, y)
-    b.BackgroundColor3 = i == 1 and Color3.fromRGB(70, 70, 90) or Color3.fromRGB(30, 30, 40)
-    b.TextColor3 = currentTextColor; b.Font = GLOBAL_FONT; b.TextSize = 11; b.Parent = sidebar
-    table.insert(textElements, b)
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    b.MouseButton1Click:Connect(function()
-        for _, t in pairs(tabs) do t.Visible = false end
-        for _, other in pairs(tabButtons) do other.BackgroundColor3 = Color3.fromRGB(30, 30, 40) end
-        tabs[name].Visible = true; b.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
-    end)
-    tabButtons[name] = b; y += 40
-end
-
-local function updateLanguage()
-    local t = translations[currentLang]
-    titleText.Text = t.title; godButton.Text = t.godBtn
-    espColorLabel.Text = t.espColorLabel
-    for _, rf in ipairs(refreshFuncs) do rf() end
-    rejoinButton.Text = t.rejoinBtn; serverHopButton.Text = t.serverHopBtn
-    for name, key in pairs(tabTextKeys) do tabButtons[name].Text = t[key] end
-end
-
-btnEnglish.MouseButton1Click:Connect(function() currentLang = "EN"; updateLanguage() end)
-btnVietnamese.MouseButton1Click:Connect(function() currentLang = "VI"; updateLanguage() end)
 
 -- ==========================================
--- TAB THỬ NGHIỆM: SPECTATE
+-- KHỐI 3: AUTO ROLL ĐA MỤC TIÊU
 -- ==========================================
+do
+	Hub.Attacks = {
+		"Punch", "Slap", "Laser", "Shockwave", "Rage", "Get Out", "Streak",
+		"Rapid Fire", "Phase", "Nope", "Party", "Rock", "UltraPunch", "Orbital Strike",
+		"Nani", "Bounty", "Randomized",
+		"Ultra Instinct", "Cloned", "Cyborg", "Time God",
+		"360-NoScope", "Divinity", "SuperCharged", "Supernova", "Gravity", "Hacker",
+		"D E A T H", "Singularity", "Eternal", "E R R O R", "Present", "Ghost",
+		"Reverse", "Hellfire", "Reaper", "Nuke"
+	}
+	Hub.SelectedAttacks = {}
 
-local expTab = tabs.Experimental
+	local function resetDefaultAttacks()
+		Hub.SelectedAttacks = {}
+		local active = false
+		for _, atk in ipairs(Hub.Attacks) do
+			if string.lower(atk) == "ultra instinct" then active = true end
+			if active then Hub.SelectedAttacks[atk] = true end
+		end
+	end
+	resetDefaultAttacks()
 
-local toggleButton = Instance.new("TextButton")
-toggleButton.Name = "ToggleSpectateButton"
-toggleButton.Size = UDim2.new(0, 110, 0, 40)
-toggleButton.Position = UDim2.new(0.02, 0, 0.48, 0)
-toggleButton.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-toggleButton.Text = "👁️ Spectate"
-toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-toggleButton.Font = GLOBAL_FONT
-toggleButton.TextSize = 14
-toggleButton.Active = true
-toggleButton.Draggable = true
-toggleButton.ZIndex = 100
-toggleButton.Visible = false
-toggleButton.Parent = screenGui
-Instance.new("UICorner", toggleButton).CornerRadius = UDim.new(0, 8)
+	local genId = 0
+	local diedConn, remConn = nil, nil
 
-local spectateFrame = Instance.new("Frame")
-spectateFrame.Size = UDim2.fromOffset(320, 115)
-spectateFrame.Position = UDim2.new(0.5, -160, 0.85, -55)
-spectateFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
-spectateFrame.BackgroundTransparency = 0.2
-spectateFrame.BorderSizePixel = 0
-spectateFrame.Visible = false
-spectateFrame.ZIndex = 50
-spectateFrame.Parent = screenGui
-Instance.new("UICorner", spectateFrame).CornerRadius = UDim.new(0, 8)
+	local function disconnectRollSignals()
+		if diedConn then diedConn:Disconnect(); diedConn = nil end
+		if remConn then remConn:Disconnect(); remConn = nil end
+	end
 
-local specNameLabel = Instance.new("TextLabel")
-specNameLabel.Size = UDim2.new(1, -90, 0, 34); specNameLabel.Position = UDim2.new(0, 45, 0, 6); specNameLabel.BackgroundTransparency = 1
-specNameLabel.Text = "Player Name"; specNameLabel.TextColor3 = currentTextColor; specNameLabel.Font = GLOBAL_FONT; specNameLabel.TextSize = 13; specNameLabel.Parent = spectateFrame
+	function Hub:StopAutoRoll()
+		genId += 1
+		self.State.autoRollEnabled = false
+		self.Tasks["AutoRollTask"] = nil
+		disconnectRollSignals()
+		if self.AutoRollUI then pcall(self.AutoRollUI, false) end
+	end
 
-local specPrevBtn = Instance.new("TextButton")
-specPrevBtn.Size = UDim2.fromOffset(35, 34); specPrevBtn.Position = UDim2.new(0, 8, 0, 6); specPrevBtn.BackgroundColor3 = currentThemeColor
-specPrevBtn.Text = "<"; specPrevBtn.TextColor3 = currentTextColor; specPrevBtn.Font = GLOBAL_FONT; specPrevBtn.TextSize = 16; specPrevBtn.Parent = spectateFrame
-Instance.new("UICorner", specPrevBtn).CornerRadius = UDim.new(0, 6)
+	function Hub:RollOnce()
+		local evFolder = ReplicatedStorage:FindFirstChild("EventsFolder")
+		local genEv = evFolder and evFolder:FindFirstChild("GenerateAttack")
+		if not genEv or not genEv:IsA("RemoteEvent") then return false end
+		local ok = pcall(function() genEv:FireServer("Random") end)
+		return ok
+	end
 
-local specNextBtn = specPrevBtn:Clone()
-specNextBtn.Position = UDim2.new(1, -43, 0, 6); specNextBtn.Text = ">"; specNextBtn.Parent = spectateFrame
+	local function hasMatchedAttack()
+		local count = 0
+		for _, v in pairs(Hub.SelectedAttacks) do if v then count += 1 end end
+		if count == 0 then return false end
 
-local teleportBtn = Instance.new("TextButton")
-teleportBtn.Size = UDim2.fromOffset(160, 28); teleportBtn.Position = UDim2.new(0.5, -80, 0, 44); teleportBtn.BackgroundColor3 = Color3.fromRGB(45, 120, 210)
-teleportBtn.Text = "🚀 Dịch Chuyển Tới"; teleportBtn.TextColor3 = Color3.fromRGB(255, 255, 255); teleportBtn.Font = GLOBAL_FONT; teleportBtn.TextSize = 11; teleportBtn.Parent = spectateFrame
-Instance.new("UICorner", teleportBtn).CornerRadius = UDim.new(0, 5)
+		local function scan(cont)
+			if not cont then return false end
+			for _, item in ipairs(cont:GetChildren()) do
+				local low = string.lower(item.Name)
+				for target, sel in pairs(Hub.SelectedAttacks) do
+					if sel then
+						local want = string.lower(target)
+						if low == want or string.find(low, want, 1, true) then return true end
+					end
+				end
+			end
+			return false
+		end
 
-local specCloseBtn = Instance.new("TextButton")
-specCloseBtn.Size = UDim2.fromOffset(120, 24); specCloseBtn.Position = UDim2.new(0.5, -60, 0, 78); specCloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
-specCloseBtn.Text = "Đóng Spectate"; specCloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255); specCloseBtn.Font = GLOBAL_FONT; specCloseBtn.TextSize = 11; specCloseBtn.Parent = spectateFrame
-Instance.new("UICorner", specCloseBtn).CornerRadius = UDim.new(0, 5)
-table.insert(textElements, specCloseBtn)
-table.insert(refreshFuncs, function() specCloseBtn.Text = translations[currentLang]["specClose"] end)
+		return scan(player:FindFirstChildOfClass("Backpack")) or scan(player.Character)
+	end
 
-local spectateIndex = 1
-local function getSpectateTargets()
-    local targets = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p and p ~= player and p.Parent and p.Character and p.Character:FindFirstChildOfClass("Humanoid") then
-            table.insert(targets, p)
-        end
-    end
-    return targets
+	function Hub:ToggleAutoRoll(state)
+		if not state then
+			self:StopAutoRoll()
+			return
+		end
+		self:StopAutoRoll()
+
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not char or not hum or hum.Health <= 0 then
+			if self.AutoRollUI then pcall(self.AutoRollUI, false) end
+			return
+		end
+
+		genId += 1
+		local myGen = genId
+		self.State.autoRollEnabled = true
+		if self.AutoRollUI then pcall(self.AutoRollUI, true) end
+
+		diedConn = hum.Died:Connect(function()
+			if genId == myGen then Hub:StopAutoRoll() end
+		end)
+		remConn = player.CharacterRemoving:Connect(function(rc)
+			if rc == char and genId == myGen then Hub:StopAutoRoll() end
+		end)
+
+		self.Tasks["AutoRollTask"] = task.spawn(function()
+			task.wait()
+			while Hub.State.autoRollEnabled and genId == myGen do
+				if player.Character ~= char or not char.Parent or hum.Health <= 0 then
+					Hub:StopAutoRoll()
+					return
+				end
+				local okCheck, matched = pcall(hasMatchedAttack)
+				if not okCheck or matched then
+					Hub:StopAutoRoll()
+					return
+				end
+				if not Hub:RollOnce() then
+					Hub:StopAutoRoll()
+					return
+				end
+				task.wait(0.45)
+			end
+		end)
+	end
 end
 
-local function updateSpectateCamera()
-    pcall(function()
-        local cam = Workspace.CurrentCamera
-        if not cam then return end
-        local targets = getSpectateTargets()
-        if #targets == 0 then
-            specNameLabel.Text = translations[currentLang]["noOtherPlayers"]
-            cam.CameraSubject = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-            return
-        end
-        if spectateIndex > #targets then spectateIndex = 1 end
-        if spectateIndex < 1 then spectateIndex = #targets end
+-- ==========================================
+-- KHỐI 4: CÁC TÍNH NĂNG PHỤ TRỢ & AUTOFARM
+-- ==========================================
+do
+	local hiddenObjs, mutedSnds, savedTrans = {}, {}, {}
+	local origHip
 
-        local target = targets[spectateIndex]
-        if not target then return end
-        specNameLabel.Text = (target.DisplayName or target.Name) .. " (@" .. target.Name .. ")"
+	local function removeFly(char)
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root then
+			local bg = root:FindFirstChild("FlyGyro")
+			local bv = root:FindFirstChild("FlyVelocity")
+			if bg then bg:Destroy() end
+			if bv then bv:Destroy() end
+		end
+	end
 
-        if target.Character then
-            local hum = target.Character:FindFirstChildOfClass("Humanoid")
-            if hum then cam.CameraSubject = hum end
-        end
-    end)
+	function Hub:EquipItems()
+		task.spawn(function()
+			local ev = ReplicatedStorage:FindFirstChild("Equip")
+			if not ev or not ev:IsA("RemoteEvent") then return end
+			local items = {"PieThrow","SmallPotion","GiantPotion","GhostPotion","Healing","GravityPotion","Bloxiade","ClownBomb"}
+			for _, it in ipairs(items) do pcall(function() ev:FireServer("UNEQUIP", it) end); task.wait(0.03) end
+			task.wait(0.2)
+			for _, it in ipairs(items) do pcall(function() ev:FireServer("EQUIP", it) end); task.wait(0.03) end
+		end)
+	end
+
+	function Hub:ToggleMute(state)
+		self.State.muteAllSoundsEnabled = state
+		if state then
+			for _, v in ipairs(game:GetDescendants()) do
+				if v:IsA("Sound") then mutedSnds[v] = v.Volume; v.Volume = 0 end
+			end
+			self:AddConn("MuteAdded", game.DescendantAdded:Connect(function(v)
+				if Hub.State.muteAllSoundsEnabled and v:IsA("Sound") then mutedSnds[v] = v.Volume; v.Volume = 0 end
+			end))
+		else
+			self:DelConn("MuteAdded")
+			for s, vol in pairs(mutedSnds) do if s and s.Parent then pcall(function() s.Volume = vol end) end end
+			mutedSnds = {}
+		end
+	end
+
+	function Hub:ToggleHideMap(state)
+		self.State.hideMapOthersEnabled = state
+		local char = player.Character
+		local bp = player:FindFirstChild("Backpack")
+		if state then
+			for _, v in ipairs(Workspace:GetDescendants()) do
+				if v:IsA("BasePart") and v ~= char and not (char and v:IsDescendantOf(char)) and v ~= bp and not (bp and v:IsDescendantOf(bp)) then
+					hiddenObjs[v] = v.LocalTransparencyModifier
+					v.LocalTransparencyModifier = 1
+				end
+			end
+			self:AddConn("HideMapAdded", Workspace.DescendantAdded:Connect(function(v)
+				local c = player.Character
+				local b = player:FindFirstChild("Backpack")
+				if Hub.State.hideMapOthersEnabled and v:IsA("BasePart") and v ~= c and not (c and v:IsDescendantOf(c)) and v ~= b and not (b and v:IsDescendantOf(b)) then
+					hiddenObjs[v] = v.LocalTransparencyModifier
+					v.LocalTransparencyModifier = 1
+				end
+			end))
+		else
+			self:DelConn("HideMapAdded")
+			for obj, val in pairs(hiddenObjs) do if obj and obj.Parent and obj:IsA("BasePart") then obj.LocalTransparencyModifier = val end end
+			hiddenObjs = {}
+		end
+	end
+
+	function Hub:ToggleFixLag(state)
+		self.State.fixLagEnabled = state
+		pcall(function()
+			if state then
+				Lighting.GlobalShadows = false
+				Lighting.FogEnd = 9e9; Lighting.FogStart = 9e9
+				Lighting.Brightness = 1
+				Lighting.Technology = Enum.Technology.Compatibility
+			else
+				Lighting.GlobalShadows = self.OrigLighting.GlobalShadows
+				Lighting.FogEnd = self.OrigLighting.FogEnd
+				Lighting.FogStart = self.OrigLighting.FogStart
+				Lighting.Brightness = self.OrigLighting.Brightness
+				Lighting.Technology = self.OrigLighting.Technology
+			end
+		end)
+	end
+
+	function Hub:ToggleAutoPress(state)
+		self.State.autoPressButtonEnabled = state
+		if state then
+			self:AddTask("AutoPressTask", task.spawn(function()
+				while Hub.State.autoPressButtonEnabled do
+					pcall(function()
+						local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+						if root then
+							for _, v in ipairs(Workspace:GetDescendants()) do
+								if not Hub.State.autoPressButtonEnabled then break end
+								local pos = v:IsA("BasePart") and v.Position or (v:IsA("PVInstance") and v:GetPivot().Position)
+								if pos and (root.Position - pos).Magnitude <= Hub.Config.autoPressRadius then
+									if v:IsA("ClickDetector") and fireclickdetector then fireclickdetector(v)
+									elseif v:IsA("ProximityPrompt") and fireproximityprompt then fireproximityprompt(v) end
+								end
+							end
+						end
+					end)
+					task.wait(math.max(Hub.Config.autoPressDelay, 0.05))
+				end
+				Hub.Tasks["AutoPressTask"] = nil
+			end))
+		else
+			self:DelTask("AutoPressTask")
+		end
+	end
+
+	function Hub:ToggleNoclip(state)
+		self.State.noclipEnabled = state
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if state then
+			if hum and not origHip then origHip = hum.HipHeight; hum.HipHeight = origHip + 0.5 end
+			self:AddConn("NoclipLoop", RunService.Stepped:Connect(function()
+				local c = player.Character
+				if c then
+					for _, part in ipairs(c:GetDescendants()) do
+						if part:IsA("BasePart") then part.CanCollide = false end
+					end
+				end
+			end))
+		else
+			self:DelConn("NoclipLoop")
+			if hum and origHip then hum.HipHeight = origHip; origHip = nil end
+		end
+	end
+
+	function Hub:ToggleInvis(state)
+		self.State.invisibleEnabled = state
+		if state then
+			savedTrans = {}
+			self:AddConn("InvisLoop", RunService.RenderStepped:Connect(function()
+				local c = player.Character
+				if c then
+					for _, child in ipairs(c:GetDescendants()) do
+						if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
+							if savedTrans[child] == nil then savedTrans[child] = child.Transparency end
+							child.Transparency = 1
+						end
+					end
+				end
+			end))
+		else
+			self:DelConn("InvisLoop")
+			for child, tr in pairs(savedTrans) do if child and child.Parent then child.Transparency = tr end end
+			savedTrans = {}
+		end
+	end
+
+	function Hub:ToggleFly(state)
+		self.State.flyEnabled = state
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if state then
+			if not char or not root or not hum then return end
+			removeFly(char)
+			hum.PlatformStand = true
+			local bg = Instance.new("BodyGyro"); bg.Name = "FlyGyro"; bg.P = 9e4; bg.MaxTorque = Vector3.new(9e4, 9e4, 9e4); bg.CFrame = root.CFrame; bg.Parent = root
+			local bv = Instance.new("BodyVelocity"); bv.Name = "FlyVelocity"; bv.Velocity = Vector3.zero; bv.MaxForce = Vector3.new(9e4, 9e4, 9e4); bv.Parent = root
+			self:AddConn("FlyLoop", RunService.RenderStepped:Connect(function()
+				if not Hub.State.flyEnabled or not char.Parent or not root.Parent or not hum.Parent then removeFly(char); return end
+				local cam = Workspace.CurrentCamera
+				local dir = hum.MoveDirection
+				bv.Velocity = (dir.Magnitude > 0 and cam) and (dir * Hub.Config.flySpeed) or Vector3.zero
+				bg.CFrame = cam and cam.CFrame or root.CFrame
+			end))
+		else
+			self:DelConn("FlyLoop")
+			removeFly(char)
+			if hum then hum.PlatformStand = false end
+		end
+	end
+
+	function Hub:ToggleInfJump(state)
+		self.State.infJumpEnabled = state
+		if state then
+			self:AddConn("InfJumpReq", UserInputService.JumpRequest:Connect(function()
+				if Hub.State.infJumpEnabled then
+					local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+					if hum and hum.Health > 0 then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+				end
+			end))
+		else
+			self:DelConn("InfJumpReq")
+		end
+	end
+
+	local function clearEspOnChar(char)
+		if not char then return end
+		local h = char:FindFirstChild("H_HUB_ESP"); if h then h:Destroy() end
+		local head = char:FindFirstChild("Head"); local n = head and head:FindFirstChild("H_HUB_NameESP"); if n then n:Destroy() end
+	end
+
+	function Hub:UpdateESP()
+		for _, p in ipairs(Players:GetPlayers()) do if p.Character then clearEspOnChar(p.Character) end end
+		if not self.State.espEnabled then return end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player and p.Character then
+				local head = p.Character:FindFirstChild("Head")
+				if head and not head:FindFirstChild("H_HUB_NameESP") then
+					local bb = Instance.new("BillboardGui"); bb.Name = "H_HUB_NameESP"; bb.Adornee = head; bb.Size = UDim2.fromOffset(150, 30); bb.StudsOffset = Vector3.new(0, 2.5, 0); bb.AlwaysOnTop = true
+					local lb = Instance.new("TextLabel"); lb.Size = UDim2.fromScale(1, 1); lb.BackgroundTransparency = 1; lb.Text = p.DisplayName .. " (@" .. p.Name .. ")"; lb.TextColor3 = self.EspColor; lb.TextStrokeTransparency = 0; lb.TextStrokeColor3 = Color3.new(0, 0, 0); lb.TextScaled = true; lb.Font = self.Font; lb.Parent = bb
+					bb.Parent = head
+				end
+				if not p.Character:FindFirstChild("H_HUB_ESP") then
+					local hl = Instance.new("Highlight"); hl.Name = "H_HUB_ESP"; hl.Adornee = p.Character; hl.FillTransparency = 0.5; hl.OutlineColor = Color3.new(1, 1, 1); hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillColor = self.EspColor; hl.Parent = p.Character
+				end
+			end
+		end
+	end
+
+	Hub:AddTask("AutoTPTask", task.spawn(function()
+		while true do
+			task.wait(math.max(Hub.Config.tpSpeed, 0.05))
+			if Hub.State.tpEnabled then
+				local char = player.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if char and hum and root and hum.Health > 0 then
+					for _, part in ipairs(Workspace:GetDescendants()) do
+						if not Hub.State.tpEnabled then break end
+						if part:IsA("BasePart") and part.Name == Hub.Config.coinName and part.Parent and root.Parent then
+							root.CFrame = CFrame.new(part.Position + Vector3.new(0, 1, 0))
+							hum:Move(Vector3.new(1, 0, 0), true); hum.Jump = false
+							task.wait(math.max(Hub.Config.tpSpeed, 0.05))
+						end
+					end
+				end
+			end
+		end
+	end))
+
+	Hub:AddConn("CharRespawnSync", player.CharacterAdded:Connect(function(newChar)
+		origHip = nil
+		if Hub.State.autoRollEnabled then Hub:StopAutoRoll() end
+		if Hub.State.flyEnabled then
+			task.defer(function()
+				if Hub.State.flyEnabled and player.Character == newChar then Hub:ToggleFly(true) end
+			end)
+		end
+	end))
+
+	function Hub:CleanupAll()
+		self.State.hitboxShowEnabled = false
+		self.State.hitboxExpandEnabled = false
+		self:RestoreHitboxes()
+		for k, c in pairs(self.Connections) do pcall(function() c:Disconnect() end); self.Connections[k] = nil end
+		for k, t in pairs(self.Tasks) do pcall(function() task.cancel(t) end); self.Tasks[k] = nil end
+		pcall(function()
+			Lighting.GlobalShadows = self.OrigLighting.GlobalShadows
+			Lighting.FogEnd = self.OrigLighting.FogEnd
+			Lighting.FogStart = self.OrigLighting.FogStart
+			Lighting.Brightness = self.OrigLighting.Brightness
+			Lighting.Technology = self.OrigLighting.Technology
+		end)
+	end
 end
 
-local function toggleSpectateWindow(state)
-    spectateFrame.Visible = state
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
+-- ==========================================
+-- KHỐI 5: GIAO DIỆN CHÍNH & CÁC TAB
+-- ==========================================
+do
+	local openBtn = Instance.new("TextButton")
+	openBtn.Name = "OpenHubButton"; openBtn.Size = UDim2.fromOffset(50, 50); openBtn.Position = UDim2.new(0.02, 0, 0.4, 0); openBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 30); openBtn.Text = "HUB"; openBtn.TextColor3 = Color3.new(1, 1, 1); openBtn.Font = Hub.Font; openBtn.TextSize = 16; openBtn.Visible = false; openBtn.Active = true; openBtn.Draggable = true; openBtn.ZIndex = 100; openBtn.Parent = screenGui
+	Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
+	local oStroke = Instance.new("UIStroke"); oStroke.Thickness = 2; oStroke.Color = Color3.fromRGB(80, 80, 255); oStroke.Parent = openBtn
 
-    if state then
-        spectateIndex = 1
-        updateSpectateCamera()
-        addConnection("SpectateLoop", RunService.RenderStepped:Connect(function()
-            if not spectateFrame.Visible then return end
-            pcall(function()
-                local targets = getSpectateTargets()
-                if #targets == 0 then
-                    specNameLabel.Text = translations[currentLang]["noOtherPlayers"]
-                    return
-                end
-                local target = targets[spectateIndex]
-                if target and target.Character then
-                    local hum = target.Character:FindFirstChildOfClass("Humanoid")
-                    if hum and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
-                end
-            end)
-        end))
-    else
-        disconnectKey("SpectateLoop")
-        if player.Character then
-            local myHum = player.Character:FindFirstChildOfClass("Humanoid")
-            if myHum then cam.CameraSubject = myHum end
-        end
-    end
+	local fpsBtn = Instance.new("TextButton")
+	fpsBtn.Name = "FPSDisplayButton"; fpsBtn.Size = UDim2.fromOffset(85, 32); fpsBtn.Position = UDim2.new(1, -95, 0.1, 0); fpsBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 20); fpsBtn.Text = "FPS: --"; fpsBtn.TextColor3 = Color3.fromRGB(0, 255, 0); fpsBtn.Font = Hub.Font; fpsBtn.TextSize = 14; fpsBtn.Visible = false; fpsBtn.Active = true; fpsBtn.Draggable = true; fpsBtn.Parent = screenGui
+	Instance.new("UICorner", fpsBtn).CornerRadius = UDim.new(0, 6)
+
+	local fc, lu = 0, os.clock()
+	function Hub:ToggleFPS(state)
+		self.State.fpsEnabled = state
+		fpsBtn.Visible = state
+		if state then
+			lu = os.clock(); fc = 0
+			self:AddConn("FPSLoop", RunService.RenderStepped:Connect(function()
+				if not fpsBtn or not fpsBtn.Parent then return end
+				fc += 1
+				local now = os.clock()
+				if now - lu >= 1 then
+					local fps = math.floor(fc / (now - lu))
+					fpsBtn.Text = "FPS: " .. fps
+					fpsBtn.TextColor3 = fps <= 15 and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(50, 255, 50)
+					fc, lu = 0, now
+				end
+			end))
+		else
+			self:DelConn("FPSLoop")
+		end
+	end
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Name = "MainFrame"; mainFrame.Size = UDim2.fromOffset(410, 340); mainFrame.Position = UDim2.new(0.5, -205, 0.5, -170); mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25); mainFrame.BorderSizePixel = 0; mainFrame.Active = true; mainFrame.Draggable = true; mainFrame.ClipsDescendants = true; mainFrame.Visible = true; mainFrame.ZIndex = 10; mainFrame.Parent = screenGui
+	Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 8)
+	local mStroke = Instance.new("UIStroke"); mStroke.Thickness = 2; mStroke.Color = Color3.fromRGB(60, 60, 100); mStroke.Transparency = 0.4; mStroke.Parent = mainFrame
+
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, Color3.fromRGB(15, 15, 20)), ColorSequenceKeypoint.new(.5, Color3.fromRGB(30, 25, 40)), ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 20))}
+	grad.Parent = mainFrame
+
+	local titleBar = Instance.new("Frame"); titleBar.Size = UDim2.new(1, 0, 0, 35); titleBar.BackgroundColor3 = Color3.fromRGB(10, 10, 15); titleBar.BackgroundTransparency = .2; titleBar.BorderSizePixel = 0; titleBar.ZIndex = 20; titleBar.Parent = mainFrame
+	local titleLbl = Instance.new("TextLabel"); titleLbl.Size = UDim2.new(1, -70, 1, 0); titleLbl.Position = UDim2.new(0, 12, 0, 0); titleLbl.BackgroundTransparency = 1; titleLbl.TextColor3 = Hub.TextColor; titleLbl.Font = Hub.Font; titleLbl.TextSize = 15; titleLbl.TextXAlignment = Enum.TextXAlignment.Left; titleLbl.ZIndex = 21; titleLbl.Parent = titleBar
+	table.insert(Hub.TextElements, titleLbl)
+
+	local minBtn = Instance.new("TextButton"); minBtn.Size = UDim2.fromOffset(28, 22); minBtn.Position = UDim2.new(1, -62, 0, 6); minBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55); minBtn.Text = "-"; minBtn.TextColor3 = Color3.new(1, 1, 1); minBtn.Font = Hub.Font; minBtn.TextSize = 20; minBtn.ZIndex = 22; minBtn.Parent = titleBar
+	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 4)
+
+	local closeBtn = Instance.new("TextButton"); closeBtn.Size = UDim2.fromOffset(28, 22); closeBtn.Position = UDim2.new(1, -30, 0, 6); closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50); closeBtn.Text = "X"; closeBtn.TextColor3 = Color3.new(1, 1, 1); closeBtn.Font = Hub.Font; closeBtn.TextSize = 13; closeBtn.ZIndex = 22; closeBtn.Parent = titleBar
+	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+	local sidebar = Instance.new("ScrollingFrame"); sidebar.Size = UDim2.new(0, 110, 1, -35); sidebar.Position = UDim2.new(0, 0, 0, 35); sidebar.BackgroundColor3 = Color3.fromRGB(15, 15, 20); sidebar.BackgroundTransparency = .35; sidebar.BorderSizePixel = 0; sidebar.ScrollBarThickness = 2; sidebar.CanvasSize = UDim2.new(); sidebar.ZIndex = 15; sidebar.Parent = mainFrame
+	local container = Instance.new("Frame"); container.Size = UDim2.new(1, -115, 1, -35); container.Position = UDim2.new(0, 115, 0, 35); container.BackgroundTransparency = 1; container.ZIndex = 15; container.Parent = mainFrame
+
+	local tabList = {"Main", "Roll", "ESP", "Hitbox", "FixLag", "Misc", "Experimental"}
+	for _, name in ipairs(tabList) do
+		local sc = Instance.new("ScrollingFrame"); sc.Name = name .. "Tab"; sc.Size = UDim2.new(1, -5, 1, 0); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.ScrollBarThickness = 4; sc.CanvasSize = UDim2.new(); sc.Visible = (name == "Main"); sc.ZIndex = 16; sc.Parent = container
+		local lay = Instance.new("UIListLayout"); lay.SortOrder = Enum.SortOrder.LayoutOrder; lay.Padding = UDim.new(0, 8); lay.Parent = sc
+		local pad = Instance.new("UIPadding"); pad.PaddingTop = UDim.new(0, 6); pad.PaddingBottom = UDim.new(0, 10); pad.PaddingLeft = UDim.new(0, 2); pad.PaddingRight = UDim.new(0, 6); pad.Parent = sc
+		lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() sc.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 20) end)
+		Hub.Tabs[name] = sc
+	end
+
+	local function makeFloat(labelKey, getter, cb)
+		local fb = Instance.new("TextButton")
+		fb.Size = UDim2.fromOffset(125, 32); fb.Position = UDim2.new(0.02, 0, 0.55 + math.random() * 0.25, 0); fb.BackgroundColor3 = Color3.fromRGB(30, 30, 45); fb.TextColor3 = Color3.new(1, 1, 1); fb.Font = Hub.Font; fb.TextSize = 10; fb.Text = labelKey; fb.Visible = false; fb.Active = true; fb.Draggable = true; fb.ZIndex = 500; fb.Parent = screenGui
+		Instance.new("UICorner", fb).CornerRadius = UDim.new(0, 6)
+		local fs = Instance.new("UIStroke"); fs.Color = Color3.fromRGB(80, 80, 255); fs.Parent = fb
+		fb.MouseButton1Click:Connect(function() cb(not getter()) end)
+		return fb
+	end
+
+	local function addToggleRow(parent, key, initState, cb, hasPlus)
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
+		local btn = Instance.new("TextButton"); btn.Size = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1); btn.BackgroundColor3 = Hub.ThemeColor; btn.TextColor3 = Hub.TextColor; btn.Font = Hub.Font; btn.TextSize = 11; btn.Parent = row
+		table.insert(Hub.ThemeButtons, btn); table.insert(Hub.TextElements, btn)
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+		local cur = initState
+		local floatBtn
+		local function setVis(st)
+			cur = st
+			local t = Hub.Translations[Hub.Lang]
+			btn.Text = (t[key] or key) .. (cur and (" [" .. t.on .. "]") or (" [" .. t.off .. "]"))
+			btn:SetAttribute("IsOnState", cur)
+			btn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
+			if floatBtn then
+				floatBtn.Text = t[key] or key
+				floatBtn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
+			end
+		end
+
+		if hasPlus then
+			local pb = Instance.new("TextButton"); pb.Size = UDim2.fromOffset(30, 32); pb.Position = UDim2.new(1, -30, 0, 0); pb.BackgroundColor3 = Color3.fromRGB(50, 50, 80); pb.Text = "+"; pb.TextColor3 = Color3.new(1, 1, 1); pb.Font = Hub.Font; pb.TextSize = 14; pb.Parent = row
+			Instance.new("UICorner", pb).CornerRadius = UDim.new(0, 6)
+			floatBtn = makeFloat(key, function() return cur end, function(ns) cb(ns, setVis) end)
+			pb.MouseButton1Click:Connect(function() floatBtn.Visible = not floatBtn.Visible end)
+		end
+
+		btn.MouseButton1Click:Connect(function() cb(not cur, setVis) end)
+		setVis(cur)
+		table.insert(Hub.RefreshFuncs, function() setVis(cur) end)
+		return btn, setVis
+	end
+
+	local function addActionRow(parent, key, cb, hasPlus)
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
+		local btn = Instance.new("TextButton"); btn.Size = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1); btn.BackgroundColor3 = Hub.ThemeColor; btn.TextColor3 = Hub.TextColor; btn.Font = Hub.Font; btn.TextSize = 11; btn.Parent = row
+		table.insert(Hub.ThemeButtons, btn); table.insert(Hub.TextElements, btn)
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+		local floatBtn
+		if hasPlus then
+			local pb = Instance.new("TextButton"); pb.Size = UDim2.fromOffset(30, 32); pb.Position = UDim2.new(1, -30, 0, 0); pb.BackgroundColor3 = Color3.fromRGB(50, 50, 80); pb.Text = "+"; pb.TextColor3 = Color3.new(1, 1, 1); pb.Font = Hub.Font; pb.TextSize = 14; pb.Parent = row
+			Instance.new("UICorner", pb).CornerRadius = UDim.new(0, 6)
+			floatBtn = makeFloat(key, function() return false end, cb)
+			pb.MouseButton1Click:Connect(function() floatBtn.Visible = not floatBtn.Visible end)
+		end
+
+		local function refresh()
+			local txt = Hub.Translations[Hub.Lang][key] or key
+			btn.Text = txt
+			if floatBtn then floatBtn.Text = txt end
+		end
+		refresh()
+		table.insert(Hub.RefreshFuncs, refresh)
+		btn.MouseButton1Click:Connect(cb)
+	end
+
+	local function addInputRow(parent, key, defVal, cb, minV, maxV)
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Parent = parent
+		local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(.55, 0, 1, 0); lbl.BackgroundTransparency = 1; lbl.TextColor3 = Hub.TextColor; lbl.Font = Hub.Font; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+		table.insert(Hub.TextElements, lbl)
+		local box = Instance.new("TextBox"); box.Size = UDim2.new(.43, 0, 1, 0); box.Position = UDim2.new(.57, 0, 0, 0); box.BackgroundColor3 = Hub.ThemeColor; box.TextColor3 = Hub.TextColor; box.Font = Hub.Font; box.TextSize = 11; box.Text = tostring(defVal); box.Parent = row
+		table.insert(Hub.ThemeButtons, box); table.insert(Hub.TextElements, box)
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+		box.FocusLost:Connect(function()
+			local v = tonumber(box.Text)
+			if v and v == v and v ~= math.huge and v ~= -math.huge then
+				if minV and v < minV then v = minV end
+				if maxV and v > maxV then v = maxV end
+				box.Text = tostring(v)
+				cb(v, box)
+			else
+				box.Text = tostring(defVal)
+				cb(defVal, box)
+			end
+		end)
+
+		local function refresh() lbl.Text = Hub.Translations[Hub.Lang][key] or key end
+		refresh()
+		table.insert(Hub.RefreshFuncs, refresh)
+		return box
+	end
+
+	local function addLabelRow(parent, key)
+		local l = Instance.new("TextLabel"); l.Size = UDim2.new(1, 0, 0, 18); l.BackgroundTransparency = 1; l.TextColor3 = Hub.TextColor; l.Font = Hub.Font; l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = parent
+		table.insert(Hub.TextElements, l)
+		local function refresh() l.Text = Hub.Translations[Hub.Lang][key] or key end
+		refresh()
+		table.insert(Hub.RefreshFuncs, refresh)
+	end
+
+	local function addPaletteRow(parent, colors, cb)
+		local pal = Instance.new("Frame"); pal.Size = UDim2.new(1, 0, 0, 28); pal.BackgroundTransparency = 1; pal.Parent = parent
+		for i, c in ipairs(colors) do
+			local b = Instance.new("TextButton"); b.Size = UDim2.fromOffset(28, 28); b.Position = UDim2.new(0, (i - 1) * 34, 0, 0); b.BackgroundColor3 = c; b.Text = ""; b.Parent = pal
+			Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+			b.MouseButton1Click:Connect(function() cb(c) end)
+		end
+	end
+
+	-- Tab Roll
+	do
+		local rt = Hub.Tabs.Roll
+		local _, setRollVis = addToggleRow(rt, "autoRollBtn", Hub.State.autoRollEnabled, function(v) Hub:ToggleAutoRoll(v) end, true)
+		Hub.AutoRollUI = setRollVis
+		addActionRow(rt, "rollOnceBtn", function() Hub:RollOnce() end, true)
+
+		local tRow = Instance.new("Frame"); tRow.Size = UDim2.new(1, 0, 0, 34); tRow.BackgroundTransparency = 1; tRow.Parent = rt
+		local tLbl = Instance.new("TextLabel"); tLbl.Size = UDim2.new(1, -40, 1, 0); tLbl.BackgroundTransparency = 1; tLbl.TextColor3 = Hub.TextColor; tLbl.Font = Hub.Font; tLbl.TextSize = 11; tLbl.TextXAlignment = Enum.TextXAlignment.Left; tLbl.TextWrapped = true; tLbl.Parent = tRow
+		table.insert(Hub.TextElements, tLbl)
+
+		local function updTargetTxt()
+			local names = {}
+			for _, n in ipairs(Hub.Attacks) do if Hub.SelectedAttacks[n] then table.insert(names, n) end end
+			local pre = Hub.Translations[Hub.Lang]["rollTargetLabel"] or "Đã chọn: "
+			if #names == 0 then tLbl.Text = pre .. "Chưa chọn (Quay tự do)"
+			elseif #names <= 2 then tLbl.Text = pre .. table.concat(names, ", ")
+			else tLbl.Text = pre .. #names .. " sức mạnh" end
+		end
+		updTargetTxt()
+		table.insert(Hub.RefreshFuncs, updTargetTxt)
+
+		local arrBtn = Instance.new("TextButton"); arrBtn.Size = UDim2.fromOffset(32, 32); arrBtn.Position = UDim2.new(1, -32, 0, 1); arrBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 110); arrBtn.Text = "^"; arrBtn.TextColor3 = Color3.new(1, 1, 1); arrBtn.Font = Hub.Font; arrBtn.TextSize = 16; arrBtn.Parent = tRow
+		Instance.new("UICorner", arrBtn).CornerRadius = UDim.new(0, 6)
+
+		local pop = Instance.new("Frame"); pop.Size = UDim2.fromOffset(290, 260); pop.Position = UDim2.new(0.5, -145, 0.5, -130); pop.BackgroundColor3 = Color3.fromRGB(18, 18, 25); pop.BorderSizePixel = 0; pop.Visible = false; pop.ZIndex = 800; pop.Parent = screenGui
+		Instance.new("UICorner", pop).CornerRadius = UDim.new(0, 8)
+		local pStroke = Instance.new("UIStroke"); pStroke.Color = Color3.fromRGB(90, 90, 255); pStroke.Thickness = 2; pStroke.Parent = pop
+
+		local hdr = Instance.new("TextLabel"); hdr.Size = UDim2.new(1, -40, 0, 32); hdr.Position = UDim2.new(0, 10, 0, 0); hdr.BackgroundTransparency = 1; hdr.TextColor3 = Color3.new(1, 1, 1); hdr.Font = Hub.Font; hdr.TextSize = 12; hdr.Parent = pop
+		table.insert(Hub.TextElements, hdr)
+		table.insert(Hub.RefreshFuncs, function() hdr.Text = Hub.Translations[Hub.Lang]["selectorHeader"] end)
+
+		local cls = Instance.new("TextButton"); cls.Size = UDim2.fromOffset(26, 22); cls.Position = UDim2.new(1, -30, 0, 5); cls.BackgroundColor3 = Color3.fromRGB(200, 50, 50); cls.Text = "X"; cls.TextColor3 = Color3.new(1, 1, 1); cls.Font = Hub.Font; cls.TextSize = 12; cls.Parent = pop
+		Instance.new("UICorner", cls).CornerRadius = UDim.new(0, 4)
+		cls.MouseButton1Click:Connect(function() pop.Visible = false end)
+
+		local sc = Instance.new("ScrollingFrame"); sc.Size = UDim2.new(1, -12, 1, -72); sc.Position = UDim2.new(0, 6, 0, 34); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.ScrollBarThickness = 4; sc.Parent = pop
+		local lay = Instance.new("UIListLayout"); lay.SortOrder = Enum.SortOrder.LayoutOrder; lay.Padding = UDim.new(0, 4); lay.Parent = sc
+		lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() sc.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 10) end)
+
+		local clrBtn = Instance.new("TextButton"); clrBtn.Size = UDim2.new(1, -12, 0, 28); clrBtn.Position = UDim2.new(0, 6, 1, -32); clrBtn.BackgroundColor3 = Color3.fromRGB(70, 40, 40); clrBtn.TextColor3 = Color3.new(1, 1, 1); clrBtn.Font = Hub.Font; clrBtn.TextSize = 11; clrBtn.Parent = pop
+		Instance.new("UICorner", clrBtn).CornerRadius = UDim.new(0, 5)
+		table.insert(Hub.TextElements, clrBtn)
+		table.insert(Hub.RefreshFuncs, function() clrBtn.Text = Hub.Translations[Hub.Lang]["clearAllSelection"] end)
+
+		local choiceMap = {}
+		local function syncChoices()
+			for atk, b in pairs(choiceMap) do
+				if Hub.SelectedAttacks[atk] then b.BackgroundColor3 = Color3.fromRGB(45, 160, 85); b.Text = "✔ " .. atk
+				else b.BackgroundColor3 = Color3.fromRGB(30, 30, 45); b.Text = atk end
+			end
+		end
+
+		clrBtn.MouseButton1Click:Connect(function() Hub.SelectedAttacks = {}; syncChoices(); updTargetTxt() end)
+		for _, atk in ipairs(Hub.Attacks) do
+			local cb = Instance.new("TextButton"); cb.Size = UDim2.new(1, 0, 0, 28); cb.BackgroundColor3 = Color3.fromRGB(30, 30, 45); cb.TextColor3 = Color3.new(1, 1, 1); cb.Font = Hub.Font; cb.TextSize = 11; cb.Text = atk; cb.Parent = sc
+			Instance.new("UICorner", cb).CornerRadius = UDim.new(0, 5)
+			choiceMap[atk] = cb
+			cb.MouseButton1Click:Connect(function() Hub.SelectedAttacks[atk] = not Hub.SelectedAttacks[atk]; syncChoices(); updTargetTxt() end)
+		end
+		syncChoices()
+		arrBtn.MouseButton1Click:Connect(function() pop.Visible = not pop.Visible end)
+	end
+
+	-- Tab Main
+	do
+		local mt = Hub.Tabs.Main
+		local origWalk, origJump, origUseJump = 16, 50, false
+
+		addInputRow(mt, "tpSpd", Hub.Config.tpSpeed, function(v) Hub.Config.tpSpeed = v end, 0.05, 5)
+		addToggleRow(mt, "tpBtn", Hub.State.tpEnabled, function(v, s) Hub.State.tpEnabled = v; if s then s(v) end end, true)
+
+		addInputRow(mt, "walkSpd", Hub.Config.walkSpeed, function(v, box)
+			Hub:CheckSafety("walk", v, function(ok)
+				if ok then
+					Hub.Config.walkSpeed = v
+					if Hub.State.walkEnabled then
+						local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+						if h then h.WalkSpeed = v end
+					end
+				end
+			end, function() box.Text = tostring(Hub.Config.walkSpeed) end)
+		end, 16, 200)
+
+		addToggleRow(mt, "walkBtn", Hub.State.walkEnabled, function(v, s)
+			if v then
+				Hub:CheckSafety("walk", Hub.Config.walkSpeed, function(ok)
+					if ok then
+						Hub.State.walkEnabled = true; if s then s(true) end
+						local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+						if h then origWalk = h.WalkSpeed end
+						Hub:AddConn("WalkLoop", RunService.RenderStepped:Connect(function()
+							local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+							if hum and hum.Health > 0 then hum.WalkSpeed = Hub.Config.walkSpeed end
+						end))
+					end
+				end, function() Hub.State.walkEnabled = false; if s then s(false) end end)
+			else
+				Hub.State.walkEnabled = false; if s then s(false) end
+				Hub:DelConn("WalkLoop")
+				local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				if h then h.WalkSpeed = origWalk end
+			end
+		end, true)
+
+		addInputRow(mt, "jumpSpd", Hub.Config.jumpPower, function(v, box)
+			Hub:CheckSafety("jump", v, function(ok)
+				if ok then
+					Hub.Config.jumpPower = v
+					local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+					if Hub.State.jumpEnabled and h then h.UseJumpPower = true; h.JumpPower = v end
+				end
+			end, function() box.Text = tostring(Hub.Config.jumpPower) end)
+		end, 5, 200)
+
+		addToggleRow(mt, "jumpBtn", Hub.State.jumpEnabled, function(v, s)
+			if v then
+				Hub:CheckSafety("jump", Hub.Config.jumpPower, function(ok)
+					if ok then
+						Hub.State.jumpEnabled = true; if s then s(true) end
+						local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+						if h then origJump = h.JumpPower; origUseJump = h.UseJumpPower end
+						Hub:AddConn("JumpLoop", RunService.RenderStepped:Connect(function()
+							local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+							if hum and hum.Health > 0 then hum.UseJumpPower = true; hum.JumpPower = Hub.Config.jumpPower end
+						end))
+					end
+				end, function() Hub.State.jumpEnabled = false; if s then s(false) end end)
+			else
+				Hub.State.jumpEnabled = false; if s then s(false) end
+				Hub:DelConn("JumpLoop")
+				local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				if h then h.UseJumpPower = origUseJump; h.JumpPower = origJump end
+			end
+		end, true)
+
+		addInputRow(mt, "flySpd", Hub.Config.flySpeed, function(v) Hub.Config.flySpeed = v end, 10, 500)
+		addToggleRow(mt, "flyBtn", Hub.State.flyEnabled, function(v, s) Hub:ToggleFly(v); if s then s(v) end end, true)
+		addInputRow(mt, "gravSpd", Hub.Config.customGravity, function(v) Hub.Config.customGravity = v; if Hub.State.gravityEnabled then Workspace.Gravity = v end end, 0, 500)
+		addToggleRow(mt, "gravBtn", Hub.State.gravityEnabled, function(v, s)
+			Hub.State.gravityEnabled = v; if s then s(v) end
+			if v then Hub:AddConn("GravLoop", RunService.RenderStepped:Connect(function() Workspace.Gravity = Hub.Config.customGravity end))
+			else Hub:DelConn("GravLoop"); Workspace.Gravity = 196.2 end
+		end, true)
+
+		addToggleRow(mt, "noclipBtn", Hub.State.noclipEnabled, function(v, s) Hub:ToggleNoclip(v); if s then s(v) end end, true)
+		addToggleRow(mt, "invisBtn", Hub.State.invisibleEnabled, function(v, s) Hub:ToggleInvis(v); if s then s(v) end end, true)
+		addToggleRow(mt, "infJumpBtn", Hub.State.infJumpEnabled, function(v, s) Hub:ToggleInfJump(v); if s then s(v) end end, true)
+		addActionRow(mt, "autoEquipBtn", function() Hub:EquipItems() end, true)
+		addInputRow(mt, "autoPressRadiusLabel", Hub.Config.autoPressRadius, function(v) Hub.Config.autoPressRadius = v end, 5, 100)
+		addInputRow(mt, "autoPressDelayLabel", Hub.Config.autoPressDelay, function(v) Hub.Config.autoPressDelay = v end, 0.05, 5)
+		addToggleRow(mt, "autoPressBtn", Hub.State.autoPressButtonEnabled, function(v, s) Hub:ToggleAutoPress(v); if s then s(v) end end, true)
+
+		local gRow = Instance.new("Frame"); gRow.Size = UDim2.new(1, 0, 0, 36); gRow.BackgroundTransparency = 1; gRow.Parent = mt
+		local gBtn = Instance.new("TextButton"); gBtn.Size = UDim2.fromScale(1, 1); gBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40); gBtn.TextColor3 = Color3.new(1, 1, 1); gBtn.Font = Hub.Font; gBtn.TextSize = 12; gBtn.Parent = gRow
+		Instance.new("UICorner", gBtn).CornerRadius = UDim.new(0, 6)
+		table.insert(Hub.RefreshFuncs, function() gBtn.Text = Hub.Translations[Hub.Lang].godBtn end)
+		gBtn.MouseButton1Click:Connect(function()
+			pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/Rawbr10/Roblox-Scripts/refs/heads/main/God%20Mode%20Script%20Universal"))() end)
+		end)
+	end
+
+	-- Tab ESP
+	do
+		local et = Hub.Tabs.ESP
+		addToggleRow(et, "espBtn", Hub.State.espEnabled, function(v, s) Hub.State.espEnabled = v; if s then s(v) end; Hub:UpdateESP() end, true)
+		addToggleRow(et, "fpsBtn", Hub.State.fpsEnabled, function(v, s) Hub:ToggleFPS(v); if s then s(v) end end, true)
+		addLabelRow(et, "espColorLabel")
+		addPaletteRow(et, {Color3.fromRGB(255, 50, 50), Color3.fromRGB(50, 255, 50), Color3.fromRGB(50, 150, 255), Color3.fromRGB(255, 255, 50), Color3.fromRGB(255, 50, 255), Color3.fromRGB(255, 255, 255)}, function(c) Hub.EspColor = c; Hub:UpdateESP() end)
+	end
+
+	-- Tab Hitbox
+	do
+		local ht = Hub.Tabs.Hitbox
+		addToggleRow(ht, "hitboxShowBtn", Hub.State.hitboxShowEnabled, function(v, s)
+			Hub:ToggleHitbox("show", v)
+			if s then s(Hub.State.hitboxShowEnabled) end
+		end, true)
+		addToggleRow(ht, "hitboxExpandBtn", Hub.State.hitboxExpandEnabled, function(v, s)
+			Hub:ToggleHitbox("expand", v)
+			if s then s(Hub.State.hitboxExpandEnabled) end
+		end, true)
+		addInputRow(ht, "hitboxSizeLabel", Hub.Config.hitboxSize, function(v)
+			Hub.Config.hitboxSize = v
+			if Hub.State.hitboxShowEnabled or Hub.State.hitboxExpandEnabled then
+				pcall(function() Hub:UpdateHitboxes() end)
+			end
+		end, 2, 100)
+	end
+
+	-- Tab FixLag
+	do
+		local ft = Hub.Tabs.FixLag
+		addToggleRow(ft, "fixLagBtn", Hub.State.fixLagEnabled, function(v, s) Hub:ToggleFixLag(v); if s then s(v) end end, true)
+		addToggleRow(ft, "hideMapBtn", Hub.State.hideMapOthersEnabled, function(v, s) Hub:ToggleHideMap(v); if s then s(v) end end, true)
+		addToggleRow(ft, "muteSoundsBtn", Hub.State.muteAllSoundsEnabled, function(v, s) Hub:ToggleMute(v); if s then s(v) end end, true)
+	end
+
+	-- Tab Misc
+	do
+		local msc = Hub.Tabs.Misc
+		addLabelRow(msc, "boardColorLabel")
+		addPaletteRow(msc, {Color3.fromRGB(20, 20, 25), Color3.fromRGB(40, 20, 20), Color3.fromRGB(20, 40, 20), Color3.fromRGB(20, 25, 40), Color3.fromRGB(40, 30, 20)}, function(base)
+			local r, g, b = base.R * 255, base.G * 255, base.B * 255
+			local dark = Color3.fromRGB(math.clamp(r - 15, 0, 255), math.clamp(g - 15, 0, 255), math.clamp(b - 15, 0, 255))
+			local light = Color3.fromRGB(math.clamp(r + 10, 0, 255), math.clamp(g + 10, 0, 255), math.clamp(b + 10, 0, 255))
+			grad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, dark), ColorSequenceKeypoint.new(.5, light), ColorSequenceKeypoint.new(1, dark)}
+			sidebar.BackgroundColor3 = dark
+			titleBar.BackgroundColor3 = Color3.fromRGB(math.clamp(r - 20, 0, 255), math.clamp(g - 20, 0, 255), math.clamp(b - 20, 0, 255))
+		end)
+
+		addLabelRow(msc, "themeLabel")
+		addPaletteRow(msc, {Color3.fromRGB(35, 35, 45), Color3.fromRGB(50, 40, 80), Color3.fromRGB(30, 60, 90), Color3.fromRGB(70, 30, 40), Color3.fromRGB(30, 70, 50)}, function(col)
+			Hub.ThemeColor = col
+			for _, btn in ipairs(Hub.ThemeButtons) do if btn and btn.Parent and not btn:GetAttribute("IsOnState") then btn.BackgroundColor3 = col end end
+		end)
+
+		addLabelRow(msc, "textLabel")
+		addPaletteRow(msc, {Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 220, 100), Color3.fromRGB(100, 255, 200), Color3.fromRGB(255, 150, 200)}, function(col)
+			Hub.TextColor = col
+			for _, txt in ipairs(Hub.TextElements) do if txt and txt.Parent then txt.TextColor3 = col end end
+		end)
+
+		addToggleRow(msc, "autoHopBtn", Hub.State.autoServerHopEnabled, function(v, s) Hub.State.autoServerHopEnabled = v; if s then s(v) end end, true)
+		addToggleRow(msc, "adminDetectBtn", Hub.State.adminDetectorEnabled, function(v, s) Hub.State.adminDetectorEnabled = v; if s then s(v) end end, true)
+
+		addLabelRow(msc, "langLabel")
+		local lFrame = Instance.new("Frame"); lFrame.Size = UDim2.new(1, 0, 0, 30); lFrame.BackgroundTransparency = 1; lFrame.Parent = msc
+		local bEn = Instance.new("TextButton"); bEn.Size = UDim2.new(.48, 0, 1, 0); bEn.BackgroundColor3 = Hub.ThemeColor; bEn.TextColor3 = Hub.TextColor; bEn.Font = Hub.Font; bEn.TextSize = 11; bEn.Text = "English"; bEn.Parent = lFrame
+		local bVi = bEn:Clone(); bVi.Position = UDim2.new(.52, 0, 0, 0); bVi.Text = "Tiếng Việt"; bVi.Parent = lFrame
+		for _, b in ipairs({bEn, bVi}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b); Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6) end
+
+		local sFrame = Instance.new("Frame"); sFrame.Size = UDim2.new(1, 0, 0, 32); sFrame.BackgroundTransparency = 1; sFrame.Parent = msc
+		local bRej = bEn:Clone(); bRej.Size = UDim2.new(.48, 0, 1, 0); bRej.Position = UDim2.new(); bRej.Parent = sFrame
+		local bHop = bVi:Clone(); bHop.Size = UDim2.new(.48, 0, 1, 0); bHop.Position = UDim2.new(.52, 0, 0, 0); bHop.Parent = sFrame
+		for _, b in ipairs({bRej, bHop}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b) end
+		bRej.MouseButton1Click:Connect(function() Hub:Rejoin() end)
+		bHop.MouseButton1Click:Connect(function() Hub:ServerHop() end)
+
+		local function refreshLang()
+			local t = Hub.Translations[Hub.Lang]
+			titleLbl.Text = t.title
+			bRej.Text = t.rejoinBtn; bHop.Text = t.serverHopBtn
+			for _, rf in ipairs(Hub.RefreshFuncs) do rf() end
+			for name, tb in pairs(Hub.TabButtons) do tb.Text = t["tab" .. name] or name end
+		end
+		Hub.RefreshLang = refreshLang
+		bEn.MouseButton1Click:Connect(function() Hub.Lang = "EN"; refreshLang() end)
+		bVi.MouseButton1Click:Connect(function() Hub.Lang = "VI"; refreshLang() end)
+	end
+
+	-- Tab Experimental (Spectate)
+	do
+		local specFloat = Instance.new("TextButton"); specFloat.Name = "ToggleSpectateButton"; specFloat.Size = UDim2.new(0, 110, 0, 40); specFloat.Position = UDim2.new(0.02, 0, 0.48, 0); specFloat.BackgroundColor3 = Color3.fromRGB(25, 25, 30); specFloat.Text = "👁️ Spectate"; specFloat.TextColor3 = Color3.new(1, 1, 1); specFloat.Font = Hub.Font; specFloat.TextSize = 14; specFloat.Active = true; specFloat.Draggable = true; specFloat.ZIndex = 100; specFloat.Visible = false; specFloat.Parent = screenGui
+		Instance.new("UICorner", specFloat).CornerRadius = UDim.new(0, 8)
+
+		local spFrame = Instance.new("Frame"); spFrame.Size = UDim2.fromOffset(320, 115); spFrame.Position = UDim2.new(0.5, -160, 0.85, -55); spFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 20); spFrame.BackgroundTransparency = 0.2; spFrame.BorderSizePixel = 0; spFrame.Visible = false; spFrame.ZIndex = 50; spFrame.Parent = screenGui
+		Instance.new("UICorner", spFrame).CornerRadius = UDim.new(0, 8)
+
+		local spLbl = Instance.new("TextLabel"); spLbl.Size = UDim2.new(1, -90, 0, 34); spLbl.Position = UDim2.new(0, 45, 0, 6); spLbl.BackgroundTransparency = 1; spLbl.Text = "Player Name"; spLbl.TextColor3 = Hub.TextColor; spLbl.Font = Hub.Font; spLbl.TextSize = 13; spLbl.Parent = spFrame
+		local prevB = Instance.new("TextButton"); prevB.Size = UDim2.fromOffset(35, 34); prevB.Position = UDim2.new(0, 8, 0, 6); prevB.BackgroundColor3 = Hub.ThemeColor; prevB.Text = "<"; prevB.TextColor3 = Hub.TextColor; prevB.Font = Hub.Font; prevB.TextSize = 16; prevB.Parent = spFrame
+		Instance.new("UICorner", prevB).CornerRadius = UDim.new(0, 6)
+		local nextB = prevB:Clone(); nextB.Position = UDim2.new(1, -43, 0, 6); nextB.Text = ">"; nextB.Parent = spFrame
+		local tpB = Instance.new("TextButton"); tpB.Size = UDim2.fromOffset(160, 28); tpB.Position = UDim2.new(0.5, -80, 0, 44); tpB.BackgroundColor3 = Color3.fromRGB(45, 120, 210); tpB.Text = "🚀 Dịch Chuyển Tới"; tpB.TextColor3 = Color3.new(1, 1, 1); tpB.Font = Hub.Font; tpB.TextSize = 11; tpB.Parent = spFrame
+		Instance.new("UICorner", tpB).CornerRadius = UDim.new(0, 5)
+		local clsB = Instance.new("TextButton"); clsB.Size = UDim2.fromOffset(120, 24); clsB.Position = UDim2.new(0.5, -60, 0, 78); clsB.BackgroundColor3 = Color3.fromRGB(200, 50, 50); clsB.Text = "Đóng Spectate"; clsB.TextColor3 = Color3.new(1, 1, 1); clsB.Font = Hub.Font; clsB.TextSize = 11; clsB.Parent = spFrame
+		Instance.new("UICorner", clsB).CornerRadius = UDim.new(0, 5)
+		table.insert(Hub.TextElements, clsB)
+		table.insert(Hub.RefreshFuncs, function() clsB.Text = Hub.Translations[Hub.Lang]["specClose"] end)
+
+		local idx = 1
+		local function getTargets()
+			local t = {}
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p and p ~= player and p.Parent and p.Character and p.Character:FindFirstChildOfClass("Humanoid") then
+					table.insert(t, p)
+				end
+			end
+			return t
+		end
+
+		local function updCam()
+			pcall(function()
+				local cam = Workspace.CurrentCamera; if not cam then return end
+				local t = getTargets()
+				if #t == 0 then
+					spLbl.Text = Hub.Translations[Hub.Lang]["noOtherPlayers"]
+					cam.CameraSubject = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+					return
+				end
+				if idx > #t then idx = 1 end
+				if idx < 1 then idx = #t end
+				local target = t[idx]
+				spLbl.Text = (target.DisplayName or target.Name) .. " (@" .. target.Name .. ")"
+				local hum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+				if hum then cam.CameraSubject = hum end
+			end)
+		end
+
+		local function setSpec(st)
+			spFrame.Visible = st
+			local cam = Workspace.CurrentCamera; if not cam then return end
+			if st then
+				idx = 1; updCam()
+				Hub:AddConn("SpecLoop", RunService.RenderStepped:Connect(function()
+					if not spFrame.Visible then return end
+					pcall(function()
+						local t = getTargets()
+						if #t == 0 then spLbl.Text = Hub.Translations[Hub.Lang]["noOtherPlayers"]; return end
+						local target = t[idx]
+						local hum = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+						if hum and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
+					end)
+				end))
+			else
+				Hub:DelConn("SpecLoop")
+				local myHum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				if myHum then cam.CameraSubject = myHum end
+			end
+		end
+		Hub.SetSpectate = setSpec
+
+		specFloat.MouseButton1Click:Connect(function() setSpec(not spFrame.Visible) end)
+		prevB.MouseButton1Click:Connect(function() idx -= 1; updCam() end)
+		nextB.MouseButton1Click:Connect(function() idx += 1; updCam() end)
+		tpB.MouseButton1Click:Connect(function()
+			pcall(function()
+				local target = getTargets()[idx]
+				local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+				local mRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+				if tRoot and mRoot then mRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 3) end
+			end)
+		end)
+		clsB.MouseButton1Click:Connect(function() setSpec(false) end)
+
+		addToggleRow(Hub.Tabs.Experimental, "specBtnToggle", false, function(st, s)
+			specFloat.Visible = st; if s then s(st) end; if not st then setSpec(false) end
+		end, true)
+	end
+
+	-- Sidebar buttons
+	local yPos = 10
+	for i, name in ipairs(tabList) do
+		local b = Instance.new("TextButton"); b.Size = UDim2.new(1, -16, 0, 32); b.Position = UDim2.new(0, 8, 0, yPos); b.BackgroundColor3 = i == 1 and Color3.fromRGB(70, 70, 90) or Color3.fromRGB(30, 30, 40); b.TextColor3 = Hub.TextColor; b.Font = Hub.Font; b.TextSize = 11; b.Parent = sidebar
+		table.insert(Hub.TextElements, b)
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		b.MouseButton1Click:Connect(function()
+			for _, t in pairs(Hub.Tabs) do t.Visible = false end
+			for _, ob in pairs(Hub.TabButtons) do ob.BackgroundColor3 = Color3.fromRGB(30, 30, 40) end
+			Hub.Tabs[name].Visible = true; b.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
+		end)
+		Hub.TabButtons[name] = b; yPos += 40
+	end
+	sidebar.CanvasSize = UDim2.new(0, 0, 0, yPos + 10)
+
+	-- Thu phóng & Đóng
+	local curTween, animating = nil, false
+	minBtn.MouseButton1Click:Connect(function()
+		if animating then return end; animating = true
+		if curTween then curTween:Cancel() end
+		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
+		curTween:Play()
+		curTween.Completed:Connect(function()
+			if not mainFrame.Parent then return end
+			mainFrame.Visible = false; openBtn.Visible = true; openBtn.Size = UDim2.fromOffset(0, 0)
+			curTween = TweenService:Create(openBtn, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(50, 50)})
+			curTween:Play(); animating = false
+		end)
+	end)
+
+	openBtn.MouseButton1Click:Connect(function()
+		if animating then return end; animating = true
+		if curTween then curTween:Cancel() end
+		curTween = TweenService:Create(openBtn, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
+		curTween:Play()
+		curTween.Completed:Connect(function()
+			if not openBtn.Parent then return end
+			openBtn.Visible = false; mainFrame.Visible = true; mainFrame.Size = UDim2.fromOffset(0, 0)
+			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
+			curTween:Play(); animating = false
+		end)
+	end)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		if curTween then curTween:Cancel() end
+		Hub:StopAutoRoll()
+		if Hub.SetSpectate then Hub.SetSpectate(false) end
+		Hub:ToggleHideMap(false)
+		Hub:ToggleMute(false)
+		Hub:ToggleFixLag(false)
+		Hub:CleanupAll()
+		pcall(function() screenGui:Destroy() end)
+	end)
+
+	Hub.RefreshLang()
+	mainFrame.Visible = true; mainFrame.Size = UDim2.fromOffset(1, 1)
+	task.defer(function()
+		task.wait(0.05)
+		if mainFrame and mainFrame.Parent then
+			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
+			curTween:Play()
+		end
+	end)
 end
 
-toggleButton.MouseButton1Click:Connect(function() toggleSpectateWindow(not spectateFrame.Visible) end)
-specPrevBtn.MouseButton1Click:Connect(function() spectateIndex -= 1; updateSpectateCamera() end)
-specNextBtn.MouseButton1Click:Connect(function() spectateIndex += 1; updateSpectateCamera() end)
-teleportBtn.MouseButton1Click:Connect(function()
-    pcall(function()
-        local targets = getSpectateTargets()
-        local target = targets[spectateIndex]
-        if target and target.Character and player.Character then
-            local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
-            local mRoot = player.Character:FindFirstChild("HumanoidRootPart")
-            if tRoot and mRoot then mRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 3) end
-        end
-    end)
-end)
-specCloseBtn.MouseButton1Click:Connect(function() toggleSpectateWindow(false) end)
-
-addToggle(expTab, "specBtnToggle", false, function(state, setVis)
-    toggleButton.Visible = state
-    if setVis then setVis(state) end
-    if not state then toggleSpectateWindow(false) end
-end, true)
-
--- Đồng bộ nhân vật khi respawn
-addConnection("CharacterRespawnSync", player.CharacterAdded:Connect(function(newChar)
-    originalHipHeight = nil
-    if autoRollEnabled then
-        stopAutoRoll()
-    end
-    if flyEnabled then
-        task.defer(function()
-            if flyEnabled and player.Character == newChar then
-                toggleFly(true)
-            end
-        end)
-    end
-end))
-
--- ==========================================
--- THU PHÓNG & ĐIỀU KHIỂN GIAO DIỆN
--- ==========================================
-
-local currentTween = nil
-local isAnimating = false
-
-minimizeButton.MouseButton1Click:Connect(function()
-    if isAnimating then return end
-    isAnimating = true
-    if currentTween then currentTween:Cancel() end
-    currentTween = TweenService:Create(frame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
-    currentTween:Play()
-    currentTween.Completed:Connect(function()
-        if not frame.Parent then return end
-        frame.Visible = false
-        openUIButton.Visible = true
-        openUIButton.Size = UDim2.fromOffset(0, 0)
-        currentTween = TweenService:Create(openUIButton, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(50, 50)})
-        currentTween:Play()
-        isAnimating = false
-    end)
-end)
-
-openUIButton.MouseButton1Click:Connect(function()
-    if isAnimating then return end
-    isAnimating = true
-    if currentTween then currentTween:Cancel() end
-    currentTween = TweenService:Create(openUIButton, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
-    currentTween:Play()
-    currentTween.Completed:Connect(function()
-        if not openUIButton.Parent then return end
-        openUIButton.Visible = false
-        frame.Visible = true
-        frame.Size = UDim2.fromOffset(0, 0)
-        currentTween = TweenService:Create(frame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
-        currentTween:Play()
-        isAnimating = false
-    end)
-end)
-
-closeButton.MouseButton1Click:Connect(function()
-    if currentTween then currentTween:Cancel() end
-    stopAutoRoll()
-    toggleSpectateWindow(false)
-    toggleHideMapAndOthers(false)
-    toggleMuteAllSounds(false)
-    toggleFixLag(false)
-    cleanupAll()
-    pcall(function() screenGui:Destroy() end)
-end)
-
-updateLanguage()
-frame.Visible = true
-frame.Size = UDim2.fromOffset(1, 1)
-
-task.defer(function()
-    task.wait(0.05)
-    if frame and frame.Parent then
-        currentTween = TweenService:Create(frame, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
-        currentTween:Play()
-    end
-end)
-
-print("[H HUB] Default Selection From Ultra Instinct Onward Enabled!")
+print("[H HUB] Register-Safe & Hitbox Tab Ready!")
