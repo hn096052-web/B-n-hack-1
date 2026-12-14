@@ -1,5 +1,5 @@
 -- ==========================================
--- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN (REGISTER SAFE)
+-- H HUB - RNG FIGHTS AUTOFARM, MULTI-TARGET AUTO ROLL & ANTIBAN
 -- ==========================================
 
 local Players = game:GetService("Players")
@@ -50,7 +50,13 @@ if not screenGui.Parent then
 	screenGui.Parent = playerGui
 end
 
--- Kho trạng thái & tài nguyên dùng chung (giảm số lượng biến local trực tiếp)
+-- Khóa Nhảy cao & Bay ở game hiện tại; chỉ mở khi vào game khác
+local LOCKED_PLACE_ID = game.PlaceId
+local function isUnlockedForOtherGame()
+	return game.PlaceId ~= LOCKED_PLACE_ID
+end
+
+-- Kho trạng thái & tài nguyên trung tâm
 local Hub = {
 	Connections = {},
 	Tasks = {},
@@ -73,9 +79,10 @@ local Hub = {
 	},
 	Config = {
 		tpSpeed = 0.15,
-		walkSpeed = 35,
+		walkSpeed = 30,
 		jumpPower = 25,
 		flySpeed = 100,
+		rollDelay = 0.01,
 		customGravity = 196.2,
 		coinName = "Coin",
 		autoPressRadius = 15,
@@ -137,12 +144,162 @@ function Hub:DelTask(key)
 	end
 end
 
+-- Cuộn mượt tối đa trên mobile: tắt Active ở Frame/Label để touch đi thẳng vào ScrollingFrame
+local lastScrollTime = 0
+local isAnyScrolling = false
+local function setupFastScroll(sf)
+	sf.Active = true
+	sf.ScrollingEnabled = true
+	sf.ElasticBehavior = Enum.ElasticBehavior.Always
+	sf.ScrollingDirection = Enum.ScrollingDirection.Y
+	sf.ScrollBarThickness = 3
+
+	local prevPos = sf.CanvasPosition
+	sf:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+		local curPos = sf.CanvasPosition
+		if (curPos - prevPos).Magnitude > 1 then
+			prevPos = curPos
+			lastScrollTime = os.clock()
+			isAnyScrolling = true
+			task.delay(0.16, function()
+				if (os.clock() - lastScrollTime) >= 0.15 then
+					isAnyScrolling = false
+				end
+			end)
+		end
+	end)
+end
+
+-- Kéo thả mượt cho nút nổi / cửa sổ + nhận tap gọn khi không kéo
+local dragSeq = 0
+local function makeDraggable(guiObj, onTap, onDragMoved)
+	dragSeq += 1
+	local dragConnName = "Drag_" .. dragSeq
+	local dragging = false
+	local movedFar = false
+	local dragStart = Vector2.zero
+	local startPos = guiObj.Position
+	local activeInput = nil
+
+	local function finishInteraction(wasCancelled)
+		if not dragging then return end
+		local wasTap = (not movedFar) and (not wasCancelled)
+		dragging = false
+		activeInput = nil
+		Hub:DelConn(dragConnName)
+		if wasTap and onTap then
+			task.defer(onTap)
+		elseif movedFar and onDragMoved then
+			task.defer(function() onDragMoved(guiObj.Position) end)
+		end
+	end
+
+	guiObj.InputBegan:Connect(function(input)
+		if dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			movedFar = false
+			activeInput = input
+			dragStart = Vector2.new(input.Position.X, input.Position.Y)
+			startPos = guiObj.Position
+
+			Hub:AddConn(dragConnName, RunService.RenderStepped:Connect(function()
+				if not dragging or not activeInput or not guiObj.Parent then return end
+				if activeInput.UserInputState == Enum.UserInputState.Cancel then
+					finishInteraction(true)
+					return
+				end
+				local cur = Vector2.new(activeInput.Position.X, activeInput.Position.Y)
+				local delta = cur - dragStart
+				if delta.Magnitude > 8 then
+					movedFar = true
+				end
+				guiObj.Position = UDim2.new(
+					startPos.X.Scale,
+					startPos.X.Offset + delta.X,
+					startPos.Y.Scale,
+					startPos.Y.Offset + delta.Y
+				)
+			end))
+		end
+	end)
+
+	guiObj.InputEnded:Connect(function(input)
+		if input == activeInput then
+			finishInteraction(input.UserInputState == Enum.UserInputState.Cancel)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input == activeInput then
+			finishInteraction(input.UserInputState == Enum.UserInputState.Cancel)
+		end
+	end)
+end
+
+-- Nút bấm chống bấm nhầm khi lướt: chỉ kích hoạt khi chạm và nhả gọn (di chuyển <= 6px) và không đang cuộn
+local tapSeq = 0
+local function bindTap(btn, callback)
+	tapSeq += 1
+	local moveKey = "TapGuard_" .. tapSeq
+	local downPos = nil
+	local aborted = false
+	local curInput = nil
+
+	local function resetGuard()
+		curInput = nil
+		downPos = nil
+		aborted = false
+		Hub:DelConn(moveKey)
+	end
+
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		resetGuard()
+		curInput = input
+		downPos = Vector2.new(input.Position.X, input.Position.Y)
+		aborted = isAnyScrolling or ((os.clock() - lastScrollTime) < 0.14)
+
+		Hub:AddConn(moveKey, UserInputService.InputChanged:Connect(function(chg)
+			if not curInput or not downPos then return end
+			if chg == curInput or chg.UserInputType == Enum.UserInputType.MouseMovement or chg.UserInputType == Enum.UserInputType.Touch then
+				if curInput.UserInputState == Enum.UserInputState.Cancel or isAnyScrolling or ((os.clock() - lastScrollTime) < 0.14) then
+					aborted = true
+					return
+				end
+				local dist = (Vector2.new(chg.Position.X, chg.Position.Y) - downPos).Magnitude
+				if dist > 6 then
+					aborted = true
+				end
+			end
+		end))
+	end)
+
+	btn.InputEnded:Connect(function(input)
+		if input == curInput then
+			local ok = (not aborted) and (downPos ~= nil) and (input.UserInputState ~= Enum.UserInputState.Cancel) and (not isAnyScrolling) and ((os.clock() - lastScrollTime) >= 0.14)
+			resetGuard()
+			if ok and callback then
+				callback()
+			end
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input == curInput then
+			resetGuard()
+		end
+	end)
+end
+
 Hub.Translations = {
 	EN = {
 		title = "H HUB - RNG Fights",
 		tabMain = "Main", tabRoll = "Auto Roll", tabEsp = "ESP", tabHitbox = "Hitbox", tabFixLag = "Fix Lag", tabMisc = "Settings", tabExperimental = "Exp",
 		tpSpd = "TP Speed (s):", walkSpd = "Walk Speed:", flySpd = "Fly Speed:",
-		jumpSpd = "Jump Power:", gravSpd = "Gravity:",
+		jumpSpd = "Jump Power:", gravSpd = "Gravity:", rollSpd = "Roll Speed (s):",
 		tpBtn = "Auto TP Coins", walkBtn = "Custom Speed", jumpBtn = "Custom Jump",
 		flyBtn = "Fly Mode", gravBtn = "Custom Gravity", noclipBtn = "Noclip Pass-Wall",
 		invisBtn = "Invisibility", infJumpBtn = "Infinite Jump",
@@ -154,7 +311,7 @@ Hub.Translations = {
 		hideMapBtn = "Hide Map & Players", muteSoundsBtn = "Mute Sounds",
 		espColorLabel = "ESP Color:", boardColorLabel = "Board Background Color:",
 		themeLabel = "UI Button Color:", textLabel = "UI Text Color:", langLabel = "Language:",
-		rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF",
+		rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF", locked = "LOCKED (OTHER GAME)",
 		specBtnToggle = "👁️ Spectate Mode",
 		autoHopBtn = "Auto Server Hop (20m)", adminDetectBtn = "Anti-Admin Detector",
 		autoRollBtn = "Auto Roll (Stop on Match)", rollOnceBtn = "Roll 1 Time", rollTargetLabel = "Selected: ",
@@ -165,7 +322,7 @@ Hub.Translations = {
 		title = "H HUB - RNG Fights",
 		tabMain = "Chính", tabRoll = "Quay Sức Mạnh", tabEsp = "Người chơi/ESP", tabHitbox = "Hitbox", tabFixLag = "Fix Lag", tabMisc = "Cài đặt", tabExperimental = "Thử nghiệm",
 		tpSpd = "Tốc độ TP (giây):", walkSpd = "Tốc độ Đi bộ:", flySpd = "Tốc độ Bay:",
-		jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:",
+		jumpSpd = "Độ Cao Nhảy:", gravSpd = "Trọng Lực Game:", rollSpd = "Tốc độ Roll (giây):",
 		tpBtn = "Auto TP Nhặt Xu", walkBtn = "Chỉnh Tốc Độ Đi", jumpBtn = "Chỉnh Độ Nhảy",
 		flyBtn = "Chế Độ Bay", gravBtn = "Trọng Lực Tùy Chỉnh", noclipBtn = "Đi Xuyên Tường (Noclip)",
 		invisBtn = "Tàng Hình Nhìn Thấy", infJumpBtn = "Nhảy Vô Hạn",
@@ -178,7 +335,7 @@ Hub.Translations = {
 		espColorLabel = "Màu ESP Xuyên Tường:", boardColorLabel = "Màu Bảng Điều Khiển:",
 		themeLabel = "Màu Nút Giao Diện:", textLabel = "Màu Chữ Giao Diện:",
 		langLabel = "Ngôn ngữ / Language:", rejoinBtn = "Vào Lại Server",
-		serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT",
+		serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT", locked = "KHÓA (MỞ Ở GAME KHÁC)",
 		specBtnToggle = "👁️ Chế Độ Spectate",
 		autoHopBtn = "Tự Động Đổi Server (20p)", adminDetectBtn = "Phát Hiện Admin (Antiban)",
 		autoRollBtn = "Auto Roll (Dừng Khi Trúng)", rollOnceBtn = "Quay 1 Lần", rollTargetLabel = "Đã chọn: ",
@@ -188,7 +345,7 @@ Hub.Translations = {
 }
 
 -- ==========================================
--- KHỐI 1: HITBOX (HIỆN HITBOX & TĂNG HITBOX)
+-- KHỐI 1: HITBOX (HIỆN HITBOX & TĂNG HITBOX - REGISTER SAFE)
 -- ==========================================
 do
 	local origData = {}
@@ -328,11 +485,11 @@ do
 	bwBtnCancel.Text = "Thôi (Tắt)"; bwBtnCancel.TextColor3 = Color3.fromRGB(255, 255, 255); bwBtnCancel.Font = Hub.Font; bwBtnCancel.TextSize = 12; bwBtnCancel.Parent = banPopup
 	Instance.new("UICorner", bwBtnCancel).CornerRadius = UDim.new(0, 6)
 
-	bwBtnConfirm.MouseButton1Click:Connect(function()
+	bindTap(bwBtnConfirm, function()
 		banPopup.Visible = false
 		if pendingOk then local fn = pendingOk; pendingOk, pendingCancel = nil, nil; fn(true) end
 	end)
-	bwBtnCancel.MouseButton1Click:Connect(function()
+	bindTap(bwBtnCancel, function()
 		banPopup.Visible = false
 		if pendingCancel then local fn = pendingCancel; pendingOk, pendingCancel = nil, nil; fn() end
 	end)
@@ -401,12 +558,12 @@ do
 	btnIgnore.Text = "Kệ"; btnIgnore.TextColor3 = Color3.fromRGB(255, 255, 255); btnIgnore.Font = Hub.Font; btnIgnore.TextSize = 12; btnIgnore.Parent = alertPopup
 	Instance.new("UICorner", btnIgnore).CornerRadius = UDim.new(0, 6)
 
-	btnNow.MouseButton1Click:Connect(function()
+	bindTap(btnNow, function()
 		alertPopup.Visible = false
 		Hub:DelTask("AlertCountdownTask")
 		if alertAction then alertAction() end
 	end)
-	btnIgnore.MouseButton1Click:Connect(function()
+	bindTap(btnIgnore, function()
 		alertPopup.Visible = false
 		Hub:DelTask("AlertCountdownTask")
 	end)
@@ -468,7 +625,7 @@ do
 end
 
 -- ==========================================
--- KHỐI 3: AUTO ROLL ĐA MỤC TIÊU
+-- KHỐI 3: AUTO ROLL ĐA MỤC TIÊU (MẶC ĐỊNH & MIN 0.01s)
 -- ==========================================
 do
 	Hub.Attacks = {
@@ -512,8 +669,7 @@ do
 		local evFolder = ReplicatedStorage:FindFirstChild("EventsFolder")
 		local genEv = evFolder and evFolder:FindFirstChild("GenerateAttack")
 		if not genEv or not genEv:IsA("RemoteEvent") then return false end
-		local ok = pcall(function() genEv:FireServer("Random") end)
-		return ok
+		return pcall(function() genEv:FireServer("Random") end)
 	end
 
 	local function hasMatchedAttack()
@@ -580,7 +736,11 @@ do
 					Hub:StopAutoRoll()
 					return
 				end
-				task.wait(0.45)
+				local delaySec = math.max(tonumber(Hub.Config.rollDelay) or 0.01, 0.01)
+				local elapsed = 0
+				while elapsed < delaySec and Hub.State.autoRollEnabled and genId == myGen do
+					elapsed += task.wait(math.min(0.01, delaySec - elapsed))
+				end
 			end
 		end)
 	end
@@ -743,6 +903,11 @@ do
 	end
 
 	function Hub:ToggleFly(state)
+		if state and not isUnlockedForOtherGame() then
+			self.State.flyEnabled = false
+			removeFly(player.Character)
+			return
+		end
 		self.State.flyEnabled = state
 		local char = player.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -829,10 +994,12 @@ do
 	Hub:AddConn("CharRespawnSync", player.CharacterAdded:Connect(function(newChar)
 		origHip = nil
 		if Hub.State.autoRollEnabled then Hub:StopAutoRoll() end
-		if Hub.State.flyEnabled then
+		if Hub.State.flyEnabled and isUnlockedForOtherGame() then
 			task.defer(function()
 				if Hub.State.flyEnabled and player.Character == newChar then Hub:ToggleFly(true) end
 			end)
+		else
+			Hub.State.flyEnabled = false
 		end
 	end))
 
@@ -856,14 +1023,47 @@ end
 -- KHỐI 5: GIAO DIỆN CHÍNH & CÁC TAB
 -- ==========================================
 do
+	-- Vị trí nút UI HUB: mặc định (0, 14, 0, 56), giữ nguyên vị trí sau khi người dùng kéo
+	local defaultOpenPos = UDim2.new(0, 14, 0, 56)
+	local savedOpenPos = nil
+	local pinnedFloats = {}
+
 	local openBtn = Instance.new("TextButton")
-	openBtn.Name = "OpenHubButton"; openBtn.Size = UDim2.fromOffset(50, 50); openBtn.Position = UDim2.new(0.02, 0, 0.4, 0); openBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 30); openBtn.Text = "HUB"; openBtn.TextColor3 = Color3.new(1, 1, 1); openBtn.Font = Hub.Font; openBtn.TextSize = 16; openBtn.Visible = false; openBtn.Active = true; openBtn.Draggable = true; openBtn.ZIndex = 100; openBtn.Parent = screenGui
-	Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
-	local oStroke = Instance.new("UIStroke"); oStroke.Thickness = 2; oStroke.Color = Color3.fromRGB(80, 80, 255); oStroke.Parent = openBtn
+	openBtn.Name = "OpenHubButton"
+	openBtn.Size = UDim2.fromOffset(72, 30)
+	openBtn.Position = defaultOpenPos
+	openBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+	openBtn.Text = "UI HUB"
+	openBtn.TextColor3 = Color3.new(1, 1, 1)
+	openBtn.Font = Hub.Font
+	openBtn.TextSize = 12
+	openBtn.Visible = false
+	openBtn.ZIndex = 200
+	openBtn.Parent = screenGui
+	Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 8)
+	local oStroke = Instance.new("UIStroke"); oStroke.Thickness = 1.8; oStroke.Color = Color3.fromRGB(95, 95, 255); oStroke.Parent = openBtn
+
+	-- Sắp xếp các nút tách riêng (+) ngay dưới nút UI HUB
+	local function layoutPinnedFloats()
+		local basePos = savedOpenPos or openBtn.Position or defaultOpenPos
+		local idx = 0
+		for _, fb in ipairs(pinnedFloats) do
+			if fb and fb.Parent and fb.Visible and not fb:GetAttribute("CustomMoved") then
+				idx += 1
+				fb.Position = UDim2.new(
+					basePos.X.Scale,
+					basePos.X.Offset,
+					basePos.Y.Scale,
+					basePos.Y.Offset + 36 + (idx - 1) * 38
+				)
+			end
+		end
+	end
 
 	local fpsBtn = Instance.new("TextButton")
-	fpsBtn.Name = "FPSDisplayButton"; fpsBtn.Size = UDim2.fromOffset(85, 32); fpsBtn.Position = UDim2.new(1, -95, 0.1, 0); fpsBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 20); fpsBtn.Text = "FPS: --"; fpsBtn.TextColor3 = Color3.fromRGB(0, 255, 0); fpsBtn.Font = Hub.Font; fpsBtn.TextSize = 14; fpsBtn.Visible = false; fpsBtn.Active = true; fpsBtn.Draggable = true; fpsBtn.Parent = screenGui
+	fpsBtn.Name = "FPSDisplayButton"; fpsBtn.Size = UDim2.fromOffset(85, 32); fpsBtn.Position = UDim2.new(1, -95, 0.1, 0); fpsBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 20); fpsBtn.Text = "FPS: --"; fpsBtn.TextColor3 = Color3.fromRGB(0, 255, 0); fpsBtn.Font = Hub.Font; fpsBtn.TextSize = 14; fpsBtn.Visible = false; fpsBtn.Parent = screenGui
 	Instance.new("UICorner", fpsBtn).CornerRadius = UDim.new(0, 6)
+	makeDraggable(fpsBtn, nil)
 
 	local fc, lu = 0, os.clock()
 	function Hub:ToggleFPS(state)
@@ -888,30 +1088,54 @@ do
 	end
 
 	local mainFrame = Instance.new("Frame")
-	mainFrame.Name = "MainFrame"; mainFrame.Size = UDim2.fromOffset(410, 340); mainFrame.Position = UDim2.new(0.5, -205, 0.5, -170); mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25); mainFrame.BorderSizePixel = 0; mainFrame.Active = true; mainFrame.Draggable = true; mainFrame.ClipsDescendants = true; mainFrame.Visible = true; mainFrame.ZIndex = 10; mainFrame.Parent = screenGui
-	Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 8)
-	local mStroke = Instance.new("UIStroke"); mStroke.Thickness = 2; mStroke.Color = Color3.fromRGB(60, 60, 100); mStroke.Transparency = 0.4; mStroke.Parent = mainFrame
+	mainFrame.Name = "MainFrame"; mainFrame.Size = UDim2.fromOffset(420, 350); mainFrame.Position = UDim2.new(0.5, -210, 0.5, -175); mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25); mainFrame.BorderSizePixel = 0; mainFrame.ClipsDescendants = true; mainFrame.Visible = false; mainFrame.Active = false; mainFrame.ZIndex = 10; mainFrame.Parent = screenGui
+	Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+	local mStroke = Instance.new("UIStroke"); mStroke.Thickness = 2; mStroke.Color = Color3.fromRGB(70, 70, 130); mStroke.Transparency = 0.25; mStroke.Parent = mainFrame
 
 	local grad = Instance.new("UIGradient")
 	grad.Color = ColorSequence.new{ColorSequenceKeypoint.new(0, Color3.fromRGB(15, 15, 20)), ColorSequenceKeypoint.new(.5, Color3.fromRGB(30, 25, 40)), ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 20))}
 	grad.Parent = mainFrame
 
-	local titleBar = Instance.new("Frame"); titleBar.Size = UDim2.new(1, 0, 0, 35); titleBar.BackgroundColor3 = Color3.fromRGB(10, 10, 15); titleBar.BackgroundTransparency = .2; titleBar.BorderSizePixel = 0; titleBar.ZIndex = 20; titleBar.Parent = mainFrame
-	local titleLbl = Instance.new("TextLabel"); titleLbl.Size = UDim2.new(1, -70, 1, 0); titleLbl.Position = UDim2.new(0, 12, 0, 0); titleLbl.BackgroundTransparency = 1; titleLbl.TextColor3 = Hub.TextColor; titleLbl.Font = Hub.Font; titleLbl.TextSize = 15; titleLbl.TextXAlignment = Enum.TextXAlignment.Left; titleLbl.ZIndex = 21; titleLbl.Parent = titleBar
+	local titleBar = Instance.new("Frame"); titleBar.Size = UDim2.new(1, 0, 0, 36); titleBar.BackgroundColor3 = Color3.fromRGB(10, 10, 15); titleBar.BackgroundTransparency = .2; titleBar.BorderSizePixel = 0; titleBar.Active = true; titleBar.ZIndex = 20; titleBar.Parent = mainFrame
+	do
+		local draggingBar, barStart, frameStart, barInput = false, Vector2.zero, mainFrame.Position, nil
+		titleBar.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				draggingBar = true; barInput = input
+				barStart = Vector2.new(input.Position.X, input.Position.Y)
+				frameStart = mainFrame.Position
+				Hub:AddConn("TitleBarDrag", RunService.RenderStepped:Connect(function()
+					if not draggingBar or not barInput then return end
+					local delta = Vector2.new(barInput.Position.X, barInput.Position.Y) - barStart
+					mainFrame.Position = UDim2.new(frameStart.X.Scale, frameStart.X.Offset + delta.X, frameStart.Y.Scale, frameStart.Y.Offset + delta.Y)
+				end))
+			end
+		end)
+		local function endBarDrag(inp)
+			if inp == barInput then draggingBar = false; barInput = nil; Hub:DelConn("TitleBarDrag") end
+		end
+		titleBar.InputEnded:Connect(endBarDrag)
+		UserInputService.InputEnded:Connect(endBarDrag)
+	end
+
+	local titleLbl = Instance.new("TextLabel"); titleLbl.Size = UDim2.new(1, -74, 1, 0); titleLbl.Position = UDim2.new(0, 12, 0, 0); titleLbl.BackgroundTransparency = 1; titleLbl.Active = false; titleLbl.TextColor3 = Hub.TextColor; titleLbl.Font = Hub.Font; titleLbl.TextSize = 15; titleLbl.TextXAlignment = Enum.TextXAlignment.Left; titleLbl.ZIndex = 21; titleLbl.Parent = titleBar
 	table.insert(Hub.TextElements, titleLbl)
 
-	local minBtn = Instance.new("TextButton"); minBtn.Size = UDim2.fromOffset(28, 22); minBtn.Position = UDim2.new(1, -62, 0, 6); minBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55); minBtn.Text = "-"; minBtn.TextColor3 = Color3.new(1, 1, 1); minBtn.Font = Hub.Font; minBtn.TextSize = 20; minBtn.ZIndex = 22; minBtn.Parent = titleBar
+	local minBtn = Instance.new("TextButton"); minBtn.Size = UDim2.fromOffset(28, 22); minBtn.Position = UDim2.new(1, -64, 0, 7); minBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55); minBtn.Text = "-"; minBtn.TextColor3 = Color3.new(1, 1, 1); minBtn.Font = Hub.Font; minBtn.TextSize = 20; minBtn.ZIndex = 22; minBtn.Parent = titleBar
 	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 4)
 
-	local closeBtn = Instance.new("TextButton"); closeBtn.Size = UDim2.fromOffset(28, 22); closeBtn.Position = UDim2.new(1, -30, 0, 6); closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50); closeBtn.Text = "X"; closeBtn.TextColor3 = Color3.new(1, 1, 1); closeBtn.Font = Hub.Font; closeBtn.TextSize = 13; closeBtn.ZIndex = 22; closeBtn.Parent = titleBar
+	local closeBtn = Instance.new("TextButton"); closeBtn.Size = UDim2.fromOffset(28, 22); closeBtn.Position = UDim2.new(1, -32, 0, 7); closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50); closeBtn.Text = "X"; closeBtn.TextColor3 = Color3.new(1, 1, 1); closeBtn.Font = Hub.Font; closeBtn.TextSize = 13; closeBtn.ZIndex = 22; closeBtn.Parent = titleBar
 	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
 
-	local sidebar = Instance.new("ScrollingFrame"); sidebar.Size = UDim2.new(0, 110, 1, -35); sidebar.Position = UDim2.new(0, 0, 0, 35); sidebar.BackgroundColor3 = Color3.fromRGB(15, 15, 20); sidebar.BackgroundTransparency = .35; sidebar.BorderSizePixel = 0; sidebar.ScrollBarThickness = 2; sidebar.CanvasSize = UDim2.new(); sidebar.ZIndex = 15; sidebar.Parent = mainFrame
-	local container = Instance.new("Frame"); container.Size = UDim2.new(1, -115, 1, -35); container.Position = UDim2.new(0, 115, 0, 35); container.BackgroundTransparency = 1; container.ZIndex = 15; container.Parent = mainFrame
+	local sidebar = Instance.new("ScrollingFrame"); sidebar.Size = UDim2.new(0, 114, 1, -36); sidebar.Position = UDim2.new(0, 0, 0, 36); sidebar.BackgroundColor3 = Color3.fromRGB(15, 15, 20); sidebar.BackgroundTransparency = .35; sidebar.BorderSizePixel = 0; sidebar.ZIndex = 15; sidebar.Parent = mainFrame
+	setupFastScroll(sidebar)
+
+	local container = Instance.new("Frame"); container.Size = UDim2.new(1, -120, 1, -36); container.Position = UDim2.new(0, 120, 0, 36); container.BackgroundTransparency = 1; container.Active = false; container.ZIndex = 15; container.Parent = mainFrame
 
 	local tabList = {"Main", "Roll", "ESP", "Hitbox", "FixLag", "Misc", "Experimental"}
 	for _, name in ipairs(tabList) do
-		local sc = Instance.new("ScrollingFrame"); sc.Name = name .. "Tab"; sc.Size = UDim2.new(1, -5, 1, 0); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.ScrollBarThickness = 4; sc.CanvasSize = UDim2.new(); sc.Visible = (name == "Main"); sc.ZIndex = 16; sc.Parent = container
+		local sc = Instance.new("ScrollingFrame"); sc.Name = name .. "Tab"; sc.Size = UDim2.new(1, -5, 1, 0); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.Visible = (name == "Main"); sc.ZIndex = 16; sc.Parent = container
+		setupFastScroll(sc)
 		local lay = Instance.new("UIListLayout"); lay.SortOrder = Enum.SortOrder.LayoutOrder; lay.Padding = UDim.new(0, 8); lay.Parent = sc
 		local pad = Instance.new("UIPadding"); pad.PaddingTop = UDim.new(0, 6); pad.PaddingBottom = UDim.new(0, 10); pad.PaddingLeft = UDim.new(0, 2); pad.PaddingRight = UDim.new(0, 6); pad.Parent = sc
 		lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() sc.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 20) end)
@@ -920,15 +1144,26 @@ do
 
 	local function makeFloat(labelKey, getter, cb)
 		local fb = Instance.new("TextButton")
-		fb.Size = UDim2.fromOffset(125, 32); fb.Position = UDim2.new(0.02, 0, 0.55 + math.random() * 0.25, 0); fb.BackgroundColor3 = Color3.fromRGB(30, 30, 45); fb.TextColor3 = Color3.new(1, 1, 1); fb.Font = Hub.Font; fb.TextSize = 10; fb.Text = labelKey; fb.Visible = false; fb.Active = true; fb.Draggable = true; fb.ZIndex = 500; fb.Parent = screenGui
+		fb.Size = UDim2.fromOffset(132, 32)
+		fb.Position = UDim2.new(0, 14, 0, 92)
+		fb.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+		fb.TextColor3 = Color3.new(1, 1, 1)
+		fb.Font = Hub.Font; fb.TextSize = 10; fb.Text = labelKey
+		fb.Visible = false; fb.ZIndex = 500; fb.Parent = screenGui
 		Instance.new("UICorner", fb).CornerRadius = UDim.new(0, 6)
 		local fs = Instance.new("UIStroke"); fs.Color = Color3.fromRGB(80, 80, 255); fs.Parent = fb
-		fb.MouseButton1Click:Connect(function() cb(not getter()) end)
+		table.insert(pinnedFloats, fb)
+
+		makeDraggable(fb, function()
+			cb(not getter())
+		end, function()
+			fb:SetAttribute("CustomMoved", true)
+		end)
 		return fb
 	end
 
-	local function addToggleRow(parent, key, initState, cb, hasPlus)
-		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
+	local function addToggleRow(parent, key, initState, cb, hasPlus, isLockedFn)
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Active = false; row.Parent = parent
 		local btn = Instance.new("TextButton"); btn.Size = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1); btn.BackgroundColor3 = Hub.ThemeColor; btn.TextColor3 = Hub.TextColor; btn.Font = Hub.Font; btn.TextSize = 11; btn.Parent = row
 		table.insert(Hub.ThemeButtons, btn); table.insert(Hub.TextElements, btn)
 		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
@@ -938,30 +1173,57 @@ do
 		local function setVis(st)
 			cur = st
 			local t = Hub.Translations[Hub.Lang]
-			btn.Text = (t[key] or key) .. (cur and (" [" .. t.on .. "]") or (" [" .. t.off .. "]"))
-			btn:SetAttribute("IsOnState", cur)
-			btn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
-			if floatBtn then
-				floatBtn.Text = t[key] or key
-				floatBtn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
+			local locked = isLockedFn and isLockedFn() or false
+			if locked then
+				cur = false
+				btn.Text = "🔒 " .. (t[key] or key) .. " [" .. t.locked .. "]"
+				btn:SetAttribute("IsOnState", false)
+				btn.BackgroundColor3 = Color3.fromRGB(55, 35, 40)
+				if floatBtn then
+					floatBtn.Text = "🔒 " .. (t[key] or key)
+					floatBtn.BackgroundColor3 = Color3.fromRGB(55, 35, 40)
+				end
+			else
+				btn.Text = (t[key] or key) .. (cur and (" [" .. t.on .. "]") or (" [" .. t.off .. "]"))
+				btn:SetAttribute("IsOnState", cur)
+				btn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
+				if floatBtn then
+					floatBtn.Text = t[key] or key
+					floatBtn.BackgroundColor3 = cur and Color3.fromRGB(45, 160, 85) or Color3.fromRGB(30, 30, 45)
+				end
 			end
 		end
 
 		if hasPlus then
 			local pb = Instance.new("TextButton"); pb.Size = UDim2.fromOffset(30, 32); pb.Position = UDim2.new(1, -30, 0, 0); pb.BackgroundColor3 = Color3.fromRGB(50, 50, 80); pb.Text = "+"; pb.TextColor3 = Color3.new(1, 1, 1); pb.Font = Hub.Font; pb.TextSize = 14; pb.Parent = row
 			Instance.new("UICorner", pb).CornerRadius = UDim.new(0, 6)
-			floatBtn = makeFloat(key, function() return cur end, function(ns) cb(ns, setVis) end)
-			pb.MouseButton1Click:Connect(function() floatBtn.Visible = not floatBtn.Visible end)
+			floatBtn = makeFloat(key, function() return cur end, function(ns)
+				if isLockedFn and isLockedFn() then return end
+				cb(ns, setVis)
+			end)
+			bindTap(pb, function()
+				floatBtn.Visible = not floatBtn.Visible
+				if floatBtn.Visible then
+					floatBtn:SetAttribute("CustomMoved", false)
+				end
+				layoutPinnedFloats()
+			end)
 		end
 
-		btn.MouseButton1Click:Connect(function() cb(not cur, setVis) end)
+		bindTap(btn, function()
+			if isLockedFn and isLockedFn() then
+				setVis(false)
+				return
+			end
+			cb(not cur, setVis)
+		end)
 		setVis(cur)
 		table.insert(Hub.RefreshFuncs, function() setVis(cur) end)
 		return btn, setVis
 	end
 
 	local function addActionRow(parent, key, cb, hasPlus)
-		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Parent = parent
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundTransparency = 1; row.Active = false; row.Parent = parent
 		local btn = Instance.new("TextButton"); btn.Size = hasPlus and UDim2.new(1, -36, 1, 0) or UDim2.fromScale(1, 1); btn.BackgroundColor3 = Hub.ThemeColor; btn.TextColor3 = Hub.TextColor; btn.Font = Hub.Font; btn.TextSize = 11; btn.Parent = row
 		table.insert(Hub.ThemeButtons, btn); table.insert(Hub.TextElements, btn)
 		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
@@ -971,7 +1233,13 @@ do
 			local pb = Instance.new("TextButton"); pb.Size = UDim2.fromOffset(30, 32); pb.Position = UDim2.new(1, -30, 0, 0); pb.BackgroundColor3 = Color3.fromRGB(50, 50, 80); pb.Text = "+"; pb.TextColor3 = Color3.new(1, 1, 1); pb.Font = Hub.Font; pb.TextSize = 14; pb.Parent = row
 			Instance.new("UICorner", pb).CornerRadius = UDim.new(0, 6)
 			floatBtn = makeFloat(key, function() return false end, cb)
-			pb.MouseButton1Click:Connect(function() floatBtn.Visible = not floatBtn.Visible end)
+			bindTap(pb, function()
+				floatBtn.Visible = not floatBtn.Visible
+				if floatBtn.Visible then
+					floatBtn:SetAttribute("CustomMoved", false)
+				end
+				layoutPinnedFloats()
+			end)
 		end
 
 		local function refresh()
@@ -981,19 +1249,20 @@ do
 		end
 		refresh()
 		table.insert(Hub.RefreshFuncs, refresh)
-		btn.MouseButton1Click:Connect(cb)
+		bindTap(btn, cb)
 	end
 
 	local function addInputRow(parent, key, defVal, cb, minV, maxV)
-		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Parent = parent
-		local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(.55, 0, 1, 0); lbl.BackgroundTransparency = 1; lbl.TextColor3 = Hub.TextColor; lbl.Font = Hub.Font; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundTransparency = 1; row.Active = false; row.Parent = parent
+		local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(.55, 0, 1, 0); lbl.BackgroundTransparency = 1; lbl.Active = false; lbl.TextColor3 = Hub.TextColor; lbl.Font = Hub.Font; lbl.TextSize = 11; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
 		table.insert(Hub.TextElements, lbl)
-		local box = Instance.new("TextBox"); box.Size = UDim2.new(.43, 0, 1, 0); box.Position = UDim2.new(.57, 0, 0, 0); box.BackgroundColor3 = Hub.ThemeColor; box.TextColor3 = Hub.TextColor; box.Font = Hub.Font; box.TextSize = 11; box.Text = tostring(defVal); box.Parent = row
+		local box = Instance.new("TextBox"); box.Size = UDim2.new(.43, 0, 1, 0); box.Position = UDim2.new(.57, 0, 0, 0); box.BackgroundColor3 = Hub.ThemeColor; box.TextColor3 = Hub.TextColor; box.Font = Hub.Font; box.TextSize = 11; box.Text = tostring(defVal); box.ClearTextOnFocus = false; box.Parent = row
 		table.insert(Hub.ThemeButtons, box); table.insert(Hub.TextElements, box)
 		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
 
 		box.FocusLost:Connect(function()
-			local v = tonumber(box.Text)
+			local raw = box.Text:gsub(",", ".")
+			local v = tonumber(raw)
 			if v and v == v and v ~= math.huge and v ~= -math.huge then
 				if minV and v < minV then v = minV end
 				if maxV and v > maxV then v = maxV end
@@ -1012,7 +1281,7 @@ do
 	end
 
 	local function addLabelRow(parent, key)
-		local l = Instance.new("TextLabel"); l.Size = UDim2.new(1, 0, 0, 18); l.BackgroundTransparency = 1; l.TextColor3 = Hub.TextColor; l.Font = Hub.Font; l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = parent
+		local l = Instance.new("TextLabel"); l.Size = UDim2.new(1, 0, 0, 18); l.BackgroundTransparency = 1; l.Active = false; l.TextColor3 = Hub.TextColor; l.Font = Hub.Font; l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = parent
 		table.insert(Hub.TextElements, l)
 		local function refresh() l.Text = Hub.Translations[Hub.Lang][key] or key end
 		refresh()
@@ -1020,11 +1289,11 @@ do
 	end
 
 	local function addPaletteRow(parent, colors, cb)
-		local pal = Instance.new("Frame"); pal.Size = UDim2.new(1, 0, 0, 28); pal.BackgroundTransparency = 1; pal.Parent = parent
+		local pal = Instance.new("Frame"); pal.Size = UDim2.new(1, 0, 0, 28); pal.BackgroundTransparency = 1; pal.Active = false; pal.Parent = parent
 		for i, c in ipairs(colors) do
 			local b = Instance.new("TextButton"); b.Size = UDim2.fromOffset(28, 28); b.Position = UDim2.new(0, (i - 1) * 34, 0, 0); b.BackgroundColor3 = c; b.Text = ""; b.Parent = pal
 			Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-			b.MouseButton1Click:Connect(function() cb(c) end)
+			bindTap(b, function() cb(c) end)
 		end
 	end
 
@@ -1033,10 +1302,11 @@ do
 		local rt = Hub.Tabs.Roll
 		local _, setRollVis = addToggleRow(rt, "autoRollBtn", Hub.State.autoRollEnabled, function(v) Hub:ToggleAutoRoll(v) end, true)
 		Hub.AutoRollUI = setRollVis
+		addInputRow(rt, "rollSpd", Hub.Config.rollDelay, function(v) Hub.Config.rollDelay = v end, 0.01, 5)
 		addActionRow(rt, "rollOnceBtn", function() Hub:RollOnce() end, true)
 
-		local tRow = Instance.new("Frame"); tRow.Size = UDim2.new(1, 0, 0, 34); tRow.BackgroundTransparency = 1; tRow.Parent = rt
-		local tLbl = Instance.new("TextLabel"); tLbl.Size = UDim2.new(1, -40, 1, 0); tLbl.BackgroundTransparency = 1; tLbl.TextColor3 = Hub.TextColor; tLbl.Font = Hub.Font; tLbl.TextSize = 11; tLbl.TextXAlignment = Enum.TextXAlignment.Left; tLbl.TextWrapped = true; tLbl.Parent = tRow
+		local tRow = Instance.new("Frame"); tRow.Size = UDim2.new(1, 0, 0, 34); tRow.BackgroundTransparency = 1; tRow.Active = false; tRow.Parent = rt
+		local tLbl = Instance.new("TextLabel"); tLbl.Size = UDim2.new(1, -40, 1, 0); tLbl.BackgroundTransparency = 1; tLbl.Active = false; tLbl.TextColor3 = Hub.TextColor; tLbl.Font = Hub.Font; tLbl.TextSize = 11; tLbl.TextXAlignment = Enum.TextXAlignment.Left; tLbl.TextWrapped = true; tLbl.Parent = tRow
 		table.insert(Hub.TextElements, tLbl)
 
 		local function updTargetTxt()
@@ -1057,15 +1327,16 @@ do
 		Instance.new("UICorner", pop).CornerRadius = UDim.new(0, 8)
 		local pStroke = Instance.new("UIStroke"); pStroke.Color = Color3.fromRGB(90, 90, 255); pStroke.Thickness = 2; pStroke.Parent = pop
 
-		local hdr = Instance.new("TextLabel"); hdr.Size = UDim2.new(1, -40, 0, 32); hdr.Position = UDim2.new(0, 10, 0, 0); hdr.BackgroundTransparency = 1; hdr.TextColor3 = Color3.new(1, 1, 1); hdr.Font = Hub.Font; hdr.TextSize = 12; hdr.Parent = pop
+		local hdr = Instance.new("TextLabel"); hdr.Size = UDim2.new(1, -40, 0, 32); hdr.Position = UDim2.new(0, 10, 0, 0); hdr.BackgroundTransparency = 1; hdr.Active = false; hdr.TextColor3 = Color3.new(1, 1, 1); hdr.Font = Hub.Font; hdr.TextSize = 12; hdr.Parent = pop
 		table.insert(Hub.TextElements, hdr)
 		table.insert(Hub.RefreshFuncs, function() hdr.Text = Hub.Translations[Hub.Lang]["selectorHeader"] end)
 
 		local cls = Instance.new("TextButton"); cls.Size = UDim2.fromOffset(26, 22); cls.Position = UDim2.new(1, -30, 0, 5); cls.BackgroundColor3 = Color3.fromRGB(200, 50, 50); cls.Text = "X"; cls.TextColor3 = Color3.new(1, 1, 1); cls.Font = Hub.Font; cls.TextSize = 12; cls.Parent = pop
 		Instance.new("UICorner", cls).CornerRadius = UDim.new(0, 4)
-		cls.MouseButton1Click:Connect(function() pop.Visible = false end)
+		bindTap(cls, function() pop.Visible = false end)
 
-		local sc = Instance.new("ScrollingFrame"); sc.Size = UDim2.new(1, -12, 1, -72); sc.Position = UDim2.new(0, 6, 0, 34); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.ScrollBarThickness = 4; sc.Parent = pop
+		local sc = Instance.new("ScrollingFrame"); sc.Size = UDim2.new(1, -12, 1, -72); sc.Position = UDim2.new(0, 6, 0, 34); sc.BackgroundTransparency = 1; sc.BorderSizePixel = 0; sc.Parent = pop
+		setupFastScroll(sc)
 		local lay = Instance.new("UIListLayout"); lay.SortOrder = Enum.SortOrder.LayoutOrder; lay.Padding = UDim.new(0, 4); lay.Parent = sc
 		lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() sc.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 10) end)
 
@@ -1082,21 +1353,24 @@ do
 			end
 		end
 
-		clrBtn.MouseButton1Click:Connect(function() Hub.SelectedAttacks = {}; syncChoices(); updTargetTxt() end)
+		bindTap(clrBtn, function() Hub.SelectedAttacks = {}; syncChoices(); updTargetTxt() end)
 		for _, atk in ipairs(Hub.Attacks) do
 			local cb = Instance.new("TextButton"); cb.Size = UDim2.new(1, 0, 0, 28); cb.BackgroundColor3 = Color3.fromRGB(30, 30, 45); cb.TextColor3 = Color3.new(1, 1, 1); cb.Font = Hub.Font; cb.TextSize = 11; cb.Text = atk; cb.Parent = sc
 			Instance.new("UICorner", cb).CornerRadius = UDim.new(0, 5)
 			choiceMap[atk] = cb
-			cb.MouseButton1Click:Connect(function() Hub.SelectedAttacks[atk] = not Hub.SelectedAttacks[atk]; syncChoices(); updTargetTxt() end)
+			bindTap(cb, function() Hub.SelectedAttacks[atk] = not Hub.SelectedAttacks[atk]; syncChoices(); updTargetTxt() end)
 		end
 		syncChoices()
-		arrBtn.MouseButton1Click:Connect(function() pop.Visible = not pop.Visible end)
+		bindTap(arrBtn, function() pop.Visible = not pop.Visible end)
 	end
 
-	-- Tab Main
+	-- Tab Main (Khóa Nhảy cao & Bay ở game hiện tại; mở khi sang game khác)
 	do
 		local mt = Hub.Tabs.Main
 		local origWalk, origJump, origUseJump = 16, 50, false
+		local function isJumpOrFlyLocked()
+			return not isUnlockedForOtherGame()
+		end
 
 		addInputRow(mt, "tpSpd", Hub.Config.tpSpeed, function(v) Hub.Config.tpSpeed = v end, 0.05, 5)
 		addToggleRow(mt, "tpBtn", Hub.State.tpEnabled, function(v, s) Hub.State.tpEnabled = v; if s then s(v) end end, true)
@@ -1135,6 +1409,7 @@ do
 		end, true)
 
 		addInputRow(mt, "jumpSpd", Hub.Config.jumpPower, function(v, box)
+			if isJumpOrFlyLocked() then box.Text = tostring(Hub.Config.jumpPower); return end
 			Hub:CheckSafety("jump", v, function(ok)
 				if ok then
 					Hub.Config.jumpPower = v
@@ -1144,7 +1419,12 @@ do
 			end, function() box.Text = tostring(Hub.Config.jumpPower) end)
 		end, 5, 200)
 
-		addToggleRow(mt, "jumpBtn", Hub.State.jumpEnabled, function(v, s)
+		addToggleRow(mt, "jumpBtn", false, function(v, s)
+			if isJumpOrFlyLocked() then
+				Hub.State.jumpEnabled = false
+				if s then s(false) end
+				return
+			end
 			if v then
 				Hub:CheckSafety("jump", Hub.Config.jumpPower, function(ok)
 					if ok then
@@ -1163,10 +1443,18 @@ do
 				local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 				if h then h.UseJumpPower = origUseJump; h.JumpPower = origJump end
 			end
-		end, true)
+		end, true, isJumpOrFlyLocked)
 
 		addInputRow(mt, "flySpd", Hub.Config.flySpeed, function(v) Hub.Config.flySpeed = v end, 10, 500)
-		addToggleRow(mt, "flyBtn", Hub.State.flyEnabled, function(v, s) Hub:ToggleFly(v); if s then s(v) end end, true)
+		addToggleRow(mt, "flyBtn", false, function(v, s)
+			if isJumpOrFlyLocked() then
+				Hub.State.flyEnabled = false
+				if s then s(false) end
+				return
+			end
+			Hub:ToggleFly(v); if s then s(Hub.State.flyEnabled) end
+		end, true, isJumpOrFlyLocked)
+
 		addInputRow(mt, "gravSpd", Hub.Config.customGravity, function(v) Hub.Config.customGravity = v; if Hub.State.gravityEnabled then Workspace.Gravity = v end end, 0, 500)
 		addToggleRow(mt, "gravBtn", Hub.State.gravityEnabled, function(v, s)
 			Hub.State.gravityEnabled = v; if s then s(v) end
@@ -1182,11 +1470,11 @@ do
 		addInputRow(mt, "autoPressDelayLabel", Hub.Config.autoPressDelay, function(v) Hub.Config.autoPressDelay = v end, 0.05, 5)
 		addToggleRow(mt, "autoPressBtn", Hub.State.autoPressButtonEnabled, function(v, s) Hub:ToggleAutoPress(v); if s then s(v) end end, true)
 
-		local gRow = Instance.new("Frame"); gRow.Size = UDim2.new(1, 0, 0, 36); gRow.BackgroundTransparency = 1; gRow.Parent = mt
+		local gRow = Instance.new("Frame"); gRow.Size = UDim2.new(1, 0, 0, 36); gRow.BackgroundTransparency = 1; gRow.Active = false; gRow.Parent = mt
 		local gBtn = Instance.new("TextButton"); gBtn.Size = UDim2.fromScale(1, 1); gBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40); gBtn.TextColor3 = Color3.new(1, 1, 1); gBtn.Font = Hub.Font; gBtn.TextSize = 12; gBtn.Parent = gRow
 		Instance.new("UICorner", gBtn).CornerRadius = UDim.new(0, 6)
 		table.insert(Hub.RefreshFuncs, function() gBtn.Text = Hub.Translations[Hub.Lang].godBtn end)
-		gBtn.MouseButton1Click:Connect(function()
+		bindTap(gBtn, function()
 			pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/Rawbr10/Roblox-Scripts/refs/heads/main/God%20Mode%20Script%20Universal"))() end)
 		end)
 	end
@@ -1256,17 +1544,17 @@ do
 		addToggleRow(msc, "adminDetectBtn", Hub.State.adminDetectorEnabled, function(v, s) Hub.State.adminDetectorEnabled = v; if s then s(v) end end, true)
 
 		addLabelRow(msc, "langLabel")
-		local lFrame = Instance.new("Frame"); lFrame.Size = UDim2.new(1, 0, 0, 30); lFrame.BackgroundTransparency = 1; lFrame.Parent = msc
+		local lFrame = Instance.new("Frame"); lFrame.Size = UDim2.new(1, 0, 0, 30); lFrame.BackgroundTransparency = 1; lFrame.Active = false; lFrame.Parent = msc
 		local bEn = Instance.new("TextButton"); bEn.Size = UDim2.new(.48, 0, 1, 0); bEn.BackgroundColor3 = Hub.ThemeColor; bEn.TextColor3 = Hub.TextColor; bEn.Font = Hub.Font; bEn.TextSize = 11; bEn.Text = "English"; bEn.Parent = lFrame
 		local bVi = bEn:Clone(); bVi.Position = UDim2.new(.52, 0, 0, 0); bVi.Text = "Tiếng Việt"; bVi.Parent = lFrame
 		for _, b in ipairs({bEn, bVi}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b); Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6) end
 
-		local sFrame = Instance.new("Frame"); sFrame.Size = UDim2.new(1, 0, 0, 32); sFrame.BackgroundTransparency = 1; sFrame.Parent = msc
+		local sFrame = Instance.new("Frame"); sFrame.Size = UDim2.new(1, 0, 0, 32); sFrame.BackgroundTransparency = 1; sFrame.Active = false; sFrame.Parent = msc
 		local bRej = bEn:Clone(); bRej.Size = UDim2.new(.48, 0, 1, 0); bRej.Position = UDim2.new(); bRej.Parent = sFrame
 		local bHop = bVi:Clone(); bHop.Size = UDim2.new(.48, 0, 1, 0); bHop.Position = UDim2.new(.52, 0, 0, 0); bHop.Parent = sFrame
 		for _, b in ipairs({bRej, bHop}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b) end
-		bRej.MouseButton1Click:Connect(function() Hub:Rejoin() end)
-		bHop.MouseButton1Click:Connect(function() Hub:ServerHop() end)
+		bindTap(bRej, function() Hub:Rejoin() end)
+		bindTap(bHop, function() Hub:ServerHop() end)
 
 		local function refreshLang()
 			local t = Hub.Translations[Hub.Lang]
@@ -1276,19 +1564,19 @@ do
 			for name, tb in pairs(Hub.TabButtons) do tb.Text = t["tab" .. name] or name end
 		end
 		Hub.RefreshLang = refreshLang
-		bEn.MouseButton1Click:Connect(function() Hub.Lang = "EN"; refreshLang() end)
-		bVi.MouseButton1Click:Connect(function() Hub.Lang = "VI"; refreshLang() end)
+		bindTap(bEn, function() Hub.Lang = "EN"; refreshLang() end)
+		bindTap(bVi, function() Hub.Lang = "VI"; refreshLang() end)
 	end
 
 	-- Tab Experimental (Spectate)
 	do
-		local specFloat = Instance.new("TextButton"); specFloat.Name = "ToggleSpectateButton"; specFloat.Size = UDim2.new(0, 110, 0, 40); specFloat.Position = UDim2.new(0.02, 0, 0.48, 0); specFloat.BackgroundColor3 = Color3.fromRGB(25, 25, 30); specFloat.Text = "👁️ Spectate"; specFloat.TextColor3 = Color3.new(1, 1, 1); specFloat.Font = Hub.Font; specFloat.TextSize = 14; specFloat.Active = true; specFloat.Draggable = true; specFloat.ZIndex = 100; specFloat.Visible = false; specFloat.Parent = screenGui
+		local specFloat = Instance.new("TextButton"); specFloat.Name = "ToggleSpectateButton"; specFloat.Size = UDim2.new(0, 114, 0, 40); specFloat.Position = UDim2.new(0.02, 0, 0.48, 0); specFloat.BackgroundColor3 = Color3.fromRGB(25, 25, 30); specFloat.Text = "👁️ Spectate"; specFloat.TextColor3 = Color3.new(1, 1, 1); specFloat.Font = Hub.Font; specFloat.TextSize = 13; specFloat.ZIndex = 100; specFloat.Visible = false; specFloat.Parent = screenGui
 		Instance.new("UICorner", specFloat).CornerRadius = UDim.new(0, 8)
 
 		local spFrame = Instance.new("Frame"); spFrame.Size = UDim2.fromOffset(320, 115); spFrame.Position = UDim2.new(0.5, -160, 0.85, -55); spFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 20); spFrame.BackgroundTransparency = 0.2; spFrame.BorderSizePixel = 0; spFrame.Visible = false; spFrame.ZIndex = 50; spFrame.Parent = screenGui
 		Instance.new("UICorner", spFrame).CornerRadius = UDim.new(0, 8)
 
-		local spLbl = Instance.new("TextLabel"); spLbl.Size = UDim2.new(1, -90, 0, 34); spLbl.Position = UDim2.new(0, 45, 0, 6); spLbl.BackgroundTransparency = 1; spLbl.Text = "Player Name"; spLbl.TextColor3 = Hub.TextColor; spLbl.Font = Hub.Font; spLbl.TextSize = 13; spLbl.Parent = spFrame
+		local spLbl = Instance.new("TextLabel"); spLbl.Size = UDim2.new(1, -90, 0, 34); spLbl.Position = UDim2.new(0, 45, 0, 6); spLbl.BackgroundTransparency = 1; spLbl.Active = false; spLbl.Text = "Player Name"; spLbl.TextColor3 = Hub.TextColor; spLbl.Font = Hub.Font; spLbl.TextSize = 13; spLbl.Parent = spFrame
 		local prevB = Instance.new("TextButton"); prevB.Size = UDim2.fromOffset(35, 34); prevB.Position = UDim2.new(0, 8, 0, 6); prevB.BackgroundColor3 = Hub.ThemeColor; prevB.Text = "<"; prevB.TextColor3 = Hub.TextColor; prevB.Font = Hub.Font; prevB.TextSize = 16; prevB.Parent = spFrame
 		Instance.new("UICorner", prevB).CornerRadius = UDim.new(0, 6)
 		local nextB = prevB:Clone(); nextB.Position = UDim2.new(1, -43, 0, 6); nextB.Text = ">"; nextB.Parent = spFrame
@@ -1351,10 +1639,10 @@ do
 		end
 		Hub.SetSpectate = setSpec
 
-		specFloat.MouseButton1Click:Connect(function() setSpec(not spFrame.Visible) end)
-		prevB.MouseButton1Click:Connect(function() idx -= 1; updCam() end)
-		nextB.MouseButton1Click:Connect(function() idx += 1; updCam() end)
-		tpB.MouseButton1Click:Connect(function()
+		makeDraggable(specFloat, function() setSpec(not spFrame.Visible) end)
+		bindTap(prevB, function() idx -= 1; updCam() end)
+		bindTap(nextB, function() idx += 1; updCam() end)
+		bindTap(tpB, function()
 			pcall(function()
 				local target = getTargets()[idx]
 				local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
@@ -1362,7 +1650,7 @@ do
 				if tRoot and mRoot then mRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 3) end
 			end)
 		end)
-		clsB.MouseButton1Click:Connect(function() setSpec(false) end)
+		bindTap(clsB, function() setSpec(false) end)
 
 		addToggleRow(Hub.Tabs.Experimental, "specBtnToggle", false, function(st, s)
 			specFloat.Visible = st; if s then s(st) end; if not st then setSpec(false) end
@@ -1375,7 +1663,7 @@ do
 		local b = Instance.new("TextButton"); b.Size = UDim2.new(1, -16, 0, 32); b.Position = UDim2.new(0, 8, 0, yPos); b.BackgroundColor3 = i == 1 and Color3.fromRGB(70, 70, 90) or Color3.fromRGB(30, 30, 40); b.TextColor3 = Hub.TextColor; b.Font = Hub.Font; b.TextSize = 11; b.Parent = sidebar
 		table.insert(Hub.TextElements, b)
 		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-		b.MouseButton1Click:Connect(function()
+		bindTap(b, function()
 			for _, t in pairs(Hub.Tabs) do t.Visible = false end
 			for _, ob in pairs(Hub.TabButtons) do ob.BackgroundColor3 = Color3.fromRGB(30, 30, 40) end
 			Hub.Tabs[name].Visible = true; b.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
@@ -1385,35 +1673,61 @@ do
 	sidebar.CanvasSize = UDim2.new(0, 0, 0, yPos + 10)
 
 	-- Thu phóng & Đóng
-	local curTween, animating = nil, false
-	minBtn.MouseButton1Click:Connect(function()
-		if animating then return end; animating = true
+	local curTween, animUnlockTask = nil, nil
+	local function setAnimGuard(duration)
+		if animUnlockTask then pcall(function() task.cancel(animUnlockTask) end) end
+		animUnlockTask = task.delay(duration + 0.08, function()
+			animUnlockTask = nil
+		end)
+	end
+
+	local function openMainUI()
+		if animUnlockTask or mainFrame.Visible then return end
+		setAnimGuard(0.35)
 		if curTween then curTween:Cancel() end
-		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
+		if openBtn.Visible then
+			savedOpenPos = openBtn.Position
+		end
+		openBtn.Visible = false
+		mainFrame.Position = UDim2.new(0.5, -210, 0.5, -175)
+		mainFrame.Size = UDim2.fromOffset(1, 1)
+		mainFrame.Visible = true
+		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(420, 350)})
+		curTween:Play()
+	end
+
+	local function minimizeMainUI()
+		if animUnlockTask or not mainFrame.Visible then return end
+		setAnimGuard(0.56)
+		if curTween then curTween:Cancel() end
+		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromOffset(1, 1)})
 		curTween:Play()
 		curTween.Completed:Connect(function()
 			if not mainFrame.Parent then return end
-			mainFrame.Visible = false; openBtn.Visible = true; openBtn.Size = UDim2.fromOffset(0, 0)
-			curTween = TweenService:Create(openBtn, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(50, 50)})
-			curTween:Play(); animating = false
+			mainFrame.Visible = false
+			openBtn.Position = savedOpenPos or defaultOpenPos
+			openBtn.Visible = true
+			openBtn.Size = UDim2.fromOffset(1, 1)
+			curTween = TweenService:Create(openBtn, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(72, 30)})
+			curTween:Play()
+			layoutPinnedFloats()
 		end)
+	end
+
+	makeDraggable(openBtn, function()
+		if openBtn.Visible and not mainFrame.Visible then
+			openMainUI()
+		end
+	end, function(newPos)
+		savedOpenPos = newPos
+		layoutPinnedFloats()
 	end)
 
-	openBtn.MouseButton1Click:Connect(function()
-		if animating then return end; animating = true
-		if curTween then curTween:Cancel() end
-		curTween = TweenService:Create(openBtn, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.fromOffset(0, 0)})
-		curTween:Play()
-		curTween.Completed:Connect(function()
-			if not openBtn.Parent then return end
-			openBtn.Visible = false; mainFrame.Visible = true; mainFrame.Size = UDim2.fromOffset(0, 0)
-			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
-			curTween:Play(); animating = false
-		end)
-	end)
+	bindTap(minBtn, minimizeMainUI)
 
-	closeBtn.MouseButton1Click:Connect(function()
+	bindTap(closeBtn, function()
 		if curTween then curTween:Cancel() end
+		if animUnlockTask then pcall(function() task.cancel(animUnlockTask) end) end
 		Hub:StopAutoRoll()
 		if Hub.SetSpectate then Hub.SetSpectate(false) end
 		Hub:ToggleHideMap(false)
@@ -1424,14 +1738,17 @@ do
 	end)
 
 	Hub.RefreshLang()
-	mainFrame.Visible = true; mainFrame.Size = UDim2.fromOffset(1, 1)
+	mainFrame.Position = UDim2.new(0.5, -210, 0.5, -175)
+	mainFrame.Size = UDim2.fromOffset(1, 1)
+	mainFrame.Visible = true
+	setAnimGuard(0.42)
 	task.defer(function()
 		task.wait(0.05)
 		if mainFrame and mainFrame.Parent then
-			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(410, 340)})
+			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(420, 350)})
 			curTween:Play()
 		end
 	end)
 end
 
-print("[H HUB] Register-Safe & Hitbox Tab Ready!")
+print("[H HUB] RNG Fights Ready - WalkSpeed=30 & RollDelay=0.01!")
