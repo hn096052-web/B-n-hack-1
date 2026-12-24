@@ -89,7 +89,9 @@ local Hub = {
 		autoPressDelay = 0.1,
 		hitboxSize = 10,
 		hitboxTransparency = 0.65,
-		hitboxColor = Color3.fromRGB(255, 50, 50)
+		hitboxColor = Color3.fromRGB(255, 50, 50),
+		targetServerPlayers = 12,
+		uiScale = "medium"
 	},
 	State = {
 		tpEnabled = false,
@@ -100,6 +102,8 @@ local Hub = {
 		flyEnabled = false,
 		infJumpEnabled = false,
 		espEnabled = false,
+		hpEspEnabled = true,
+		selfHpEspEnabled = true,
 		fpsEnabled = false,
 		gravityEnabled = false,
 		autoPressButtonEnabled = false,
@@ -144,7 +148,7 @@ function Hub:DelTask(key)
 	end
 end
 
--- Cuộn mượt tối đa trên mobile: tắt Active ở Frame/Label để touch đi thẳng vào ScrollingFrame
+-- Cuộn mượt tối đa trên mobile
 local lastScrollTime = 0
 local isAnyScrolling = false
 local function setupFastScroll(sf)
@@ -237,7 +241,7 @@ local function makeDraggable(guiObj, onTap, onDragMoved)
 	end)
 end
 
--- Nút bấm chống bấm nhầm khi lướt: chỉ kích hoạt khi chạm và nhả gọn (di chuyển <= 6px) và không đang cuộn
+-- Nút bấm chống bấm nhầm khi lướt
 local tapSeq = 0
 local function bindTap(btn, callback)
 	tapSeq += 1
@@ -304,13 +308,15 @@ Hub.Translations = {
 		flyBtn = "Fly Mode", gravBtn = "Custom Gravity", noclipBtn = "Noclip Pass-Wall",
 		invisBtn = "Invisibility", infJumpBtn = "Infinite Jump",
 		autoEquipBtn = "Equip Items", godBtn = "⚡ God Mode Panel",
-		espBtn = "ESP Wallhack", fpsBtn = "Display FPS",
+		espBtn = "ESP Wallhack", hpEspBtn = "ESP HP + SP Bar", selfHpEspBtn = "Self HP + SP", fpsBtn = "Display FPS",
 		hitboxShowBtn = "Show Player Hitbox", hitboxExpandBtn = "Expand Hitbox", hitboxSizeLabel = "Hitbox Size:",
 		autoPressRadiusLabel = "Click Button Range:", autoPressDelayLabel = "Click Delay (s):",
 		autoPressBtn = "Auto Click Buttons", fixLagBtn = "Ultra Fix Lag",
 		hideMapBtn = "Hide Map & Players", muteSoundsBtn = "Mute Sounds",
 		espColorLabel = "ESP Color:", boardColorLabel = "Board Background Color:",
 		themeLabel = "UI Button Color:", textLabel = "UI Text Color:", langLabel = "Language:",
+		uiSizeLabel = "Board Size:", uiSizeSmall = "Small", uiSizeMedium = "Medium", uiSizeLarge = "Large",
+		targetPlayersLabel = "Target Players:",
 		rejoinBtn = "Rejoin", serverHopBtn = "Server Hop", on = "ON", off = "OFF", locked = "LOCKED (OTHER GAME)",
 		specBtnToggle = "👁️ Spectate Mode",
 		autoHopBtn = "Auto Server Hop (20m)", adminDetectBtn = "Anti-Admin Detector",
@@ -327,14 +333,17 @@ Hub.Translations = {
 		flyBtn = "Chế Độ Bay", gravBtn = "Trọng Lực Tùy Chỉnh", noclipBtn = "Đi Xuyên Tường (Noclip)",
 		invisBtn = "Tàng Hình Nhìn Thấy", infJumpBtn = "Nhảy Vô Hạn",
 		autoEquipBtn = "Trang Bị Đồ", godBtn = "⚡ Bảng God Mode (Bất Tử)",
-		espBtn = "ESP Nhìn Xuyên Tường", fpsBtn = "Hiển Thị FPS",
+		espBtn = "ESP Nhìn Xuyên Tường", hpEspBtn = "ESP Hiển Thị HP + SP", selfHpEspBtn = "Hiển Thị HP + SP Cả Mình", fpsBtn = "Hiển Thị FPS",
 		hitboxShowBtn = "Hiện Hitbox Người Chơi", hitboxExpandBtn = "Tăng Hitbox", hitboxSizeLabel = "Kích Thước Hitbox:",
 		autoPressRadiusLabel = "Bán kính Click Nút:", autoPressDelayLabel = "Tốc độ Click Nút (s):",
 		autoPressBtn = "Auto Click Nút", fixLagBtn = "Siêu Giảm Lag (Max FPS)",
 		hideMapBtn = "Ẩn Bản Đồ & Người Khác", muteSoundsBtn = "Tắt Âm Thanh Game",
 		espColorLabel = "Màu ESP Xuyên Tường:", boardColorLabel = "Màu Bảng Điều Khiển:",
 		themeLabel = "Màu Nút Giao Diện:", textLabel = "Màu Chữ Giao Diện:",
-		langLabel = "Ngôn ngữ / Language:", rejoinBtn = "Vào Lại Server",
+		langLabel = "Ngôn ngữ / Language:",
+		uiSizeLabel = "Độ To Nhỏ Bảng:", uiSizeSmall = "Nhỏ", uiSizeMedium = "Vừa", uiSizeLarge = "To",
+		targetPlayersLabel = "Số Người Vào Server:",
+		rejoinBtn = "Vào Lại Server",
 		serverHopBtn = "Đổi Server Khác", on = "BẬT", off = "TẮT", locked = "KHÓA (MỞ Ở GAME KHÁC)",
 		specBtnToggle = "👁️ Chế Độ Spectate",
 		autoHopBtn = "Tự Động Đổi Server (20p)", adminDetectBtn = "Phát Hiện Admin (Antiban)",
@@ -505,17 +514,29 @@ do
 		return true
 	end
 
-	function Hub:ServerHop()
+	function Hub:ServerHop(desiredPlayers)
 		task.spawn(function()
 			local placeId = game.PlaceId
+			local targetCount = math.max(1, math.floor(tonumber(desiredPlayers) or tonumber(Hub.Config.targetServerPlayers) or 1))
 			local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100"
 			local ok, res = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
 			if ok and res and res.data then
+				local bestSrv = nil
+				local bestDiff = math.huge
+				local bestPlaying = -1
 				for _, srv in ipairs(res.data) do
-					if srv.id ~= game.JobId and srv.playing >= 5 and srv.playing < srv.maxPlayers then
-						pcall(function() TeleportService:TeleportToPlaceInstance(placeId, srv.id, player) end)
-						return
+					if srv.id ~= game.JobId and type(srv.playing) == "number" and type(srv.maxPlayers) == "number" and srv.playing < srv.maxPlayers then
+						local diff = math.abs(srv.playing - targetCount)
+						if diff < bestDiff or (diff == bestDiff and srv.playing > bestPlaying) then
+							bestDiff = diff
+							bestPlaying = srv.playing
+							bestSrv = srv
+						end
 					end
+				end
+				if bestSrv then
+					pcall(function() TeleportService:TeleportToPlaceInstance(placeId, bestSrv.id, player) end)
+					return
 				end
 			end
 			pcall(function() TeleportService:Teleport(placeId, player) end)
@@ -635,7 +656,7 @@ do
 		"Ultra Instinct", "Cloned", "Cyborg", "Time God",
 		"360-NoScope", "Divinity", "SuperCharged", "Supernova", "Gravity", "Hacker",
 		"D E A T H", "Singularity", "Eternal", "E R R O R", "Present", "Ghost",
-		"Reverse", "Hellfire", "Reaper", "Nuke"
+		"Reverse", "Hellfire", "Reaper", "Nuke", "Santa Claus"
 	}
 	Hub.SelectedAttacks = {}
 
@@ -646,6 +667,7 @@ do
 			if string.lower(atk) == "ultra instinct" then active = true end
 			if active then Hub.SelectedAttacks[atk] = true end
 		end
+		Hub.SelectedAttacks["Santa Claus"] = true
 	end
 	resetDefaultAttacks()
 
@@ -685,6 +707,7 @@ do
 					if sel then
 						local want = string.lower(target)
 						if low == want or string.find(low, want, 1, true) then return true end
+						if want == "santa claus" and string.find(low, "santa", 1, true) then return true end
 					end
 				end
 			end
@@ -747,11 +770,18 @@ do
 end
 
 -- ==========================================
--- KHỐI 4: CÁC TÍNH NĂNG PHỤ TRỢ & AUTOFARM
+-- KHỐI 4: CÁC TÍNH NĂNG PHỤ TRỢ & ESP HP + SP
 -- ==========================================
 do
 	local hiddenObjs, mutedSnds, savedTrans = {}, {}, {}
 	local origHip
+
+	-- Dọn mọi ESP hộp quà cũ nếu từng chạy bản trước
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d.Name == "H_HUB_GiftESP" or d.Name == "H_HUB_GiftTag" then
+			pcall(function() d:Destroy() end)
+		end
+	end
 
 	local function removeFly(char)
 		local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -946,6 +976,242 @@ do
 		end
 	end
 
+	-- Tính màu HP mượt: >= 100 HP là xanh lá, 50% là vàng, <= 25% đổ về đỏ
+	local function getSmoothHpColor(hp, maxHp)
+		local green = Color3.fromRGB(0, 230, 80)
+		local yellow = Color3.fromRGB(255, 220, 0)
+		local red = Color3.fromRGB(255, 35, 35)
+
+		if hp >= 100 then
+			return green
+		end
+		local safeMax = (maxHp and maxHp > 0) and maxHp or 100
+		local ratio = math.clamp(hp / math.min(safeMax, 100), 0, 1)
+		if ratio >= 0.5 then
+			local t = (ratio - 0.5) / 0.5
+			return yellow:Lerp(green, t)
+		else
+			local t = ratio / 0.5
+			return red:Lerp(yellow, t)
+		end
+	end
+
+	local SP_BLUE_HEX = "#28A0FF" -- Màu xanh biển cho SP
+
+	local function colorToHex(c)
+		local r = math.clamp(math.floor(c.R * 255 + 0.5), 0, 255)
+		local g = math.clamp(math.floor(c.G * 255 + 0.5), 0, 255)
+		local b = math.clamp(math.floor(c.B * 255 + 0.5), 0, 255)
+		return string.format("#%02X%02X%02X", r, g, b)
+	end
+
+	local function getPlayerSpeed(p, char, hum)
+		local spd = hum and hum.WalkSpeed or 16
+		if p then
+			local attr = p:GetAttribute("WalkSpeed") or p:GetAttribute("Speed")
+			if type(attr) == "number" and attr > 0 then
+				spd = attr
+			end
+		end
+		if char then
+			local attr = char:GetAttribute("WalkSpeed") or char:GetAttribute("Speed")
+			if type(attr) == "number" and attr > 0 then
+				spd = attr
+			end
+		end
+		return math.max(0, math.floor(spd + 0.5))
+	end
+
+	local hpConns = {}
+	local function clearHpEspOnChar(char, userId, includeSelf)
+		if userId and hpConns[userId] then
+			for _, c in ipairs(hpConns[userId]) do pcall(function() c:Disconnect() end) end
+			hpConns[userId] = nil
+		end
+		if not char then return end
+		local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		if head then
+			local hGui = head:FindFirstChild("H_HUB_HpESP")
+			if hGui then pcall(function() hGui:Destroy() end) end
+			if includeSelf then
+				local sGui = head:FindFirstChild("H_HUB_SelfHpESP")
+				if sGui then pcall(function() sGui:Destroy() end) end
+			end
+		end
+	end
+
+	local function updateCharHpGui(p, char, isSelf)
+		if not p or not char or not char.Parent then return end
+		local adornee = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not adornee or not hum then return end
+
+		local guiName = isSelf and "H_HUB_SelfHpESP" or "H_HUB_HpESP"
+		local bb = adornee:FindFirstChild(guiName)
+		if not bb then
+			bb = Instance.new("BillboardGui")
+			bb.Name = guiName
+			bb.Adornee = adornee
+			bb.Size = isSelf and UDim2.fromOffset(186, 38) or UDim2.fromOffset(180, 24)
+			bb.StudsOffset = isSelf and Vector3.new(0, 5.4, 0) or Vector3.new(0, 3.6, 0)
+			bb.AlwaysOnTop = true
+			bb.Parent = adornee
+
+			local barBg = Instance.new("Frame")
+			barBg.Name = "BarBg"
+			barBg.Size = UDim2.new(1, 0, 0, 6)
+			barBg.Position = isSelf and UDim2.new(0, 0, 0, 17) or UDim2.new(0, 0, 1, -6)
+			barBg.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+			barBg.BorderSizePixel = 0
+			barBg.Parent = bb
+			Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 3)
+
+			local barFill = Instance.new("Frame")
+			barFill.Name = "Fill"
+			barFill.Size = UDim2.fromScale(1, 1)
+			barFill.BackgroundColor3 = getSmoothHpColor(hum.Health, hum.MaxHealth)
+			barFill.BorderSizePixel = 0
+			barFill.Parent = barBg
+			Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 3)
+
+			local lb = Instance.new("TextLabel")
+			lb.Name = "HpText"
+			lb.Size = UDim2.new(1, 0, 0, 15)
+			lb.Position = UDim2.new(0, 0, 0, 0)
+			lb.BackgroundTransparency = 1
+			lb.RichText = true
+			lb.TextColor3 = Color3.new(1, 1, 1)
+			lb.TextStrokeTransparency = 0
+			lb.TextStrokeColor3 = Color3.new(0, 0, 0)
+			lb.TextScaled = true
+			lb.Font = Hub.Font
+			lb.Parent = bb
+
+			if isSelf then
+				local numLb = Instance.new("TextLabel")
+				numLb.Name = "SelfHpNum"
+				numLb.Size = UDim2.new(1, 0, 0, 14)
+				numLb.Position = UDim2.new(0, 0, 0, 24)
+				numLb.BackgroundTransparency = 1
+				numLb.RichText = true
+				numLb.TextColor3 = Color3.new(1, 1, 1)
+				numLb.TextStrokeTransparency = 0
+				numLb.TextStrokeColor3 = Color3.new(0, 0, 0)
+				numLb.TextScaled = true
+				numLb.Font = Hub.Font
+				numLb.Parent = bb
+			end
+		end
+
+		local hp = math.max(0, math.floor(hum.Health + 0.5))
+		local maxHp = math.max(1, math.floor(hum.MaxHealth + 0.5))
+		local sp = getPlayerSpeed(p, char, hum)
+		local col = getSmoothHpColor(hum.Health, hum.MaxHealth)
+		local hpHex = colorToHex(col)
+		local ratio = math.clamp(hum.Health / maxHp, 0, 1)
+
+		local lb = bb:FindFirstChild("HpText")
+		if lb then
+			lb.RichText = true
+			lb.TextColor3 = Color3.new(1, 1, 1)
+			local prefix = isSelf and "YOU " or ""
+			lb.Text = string.format(
+				"<font color=\"%s\">%sHP: %d/%d</font> | <font color=\"%s\">%dSP</font>",
+				hpHex, prefix, hp, maxHp, SP_BLUE_HEX, sp
+			)
+		end
+		local barBg = bb:FindFirstChild("BarBg")
+		local fill = barBg and barBg:FindFirstChild("Fill")
+		if fill then
+			fill.BackgroundColor3 = col
+			fill.Size = UDim2.fromScale(ratio, 1)
+		end
+		if isSelf then
+			local numLb = bb:FindFirstChild("SelfHpNum")
+			if numLb then
+				numLb.RichText = true
+				numLb.TextColor3 = Color3.new(1, 1, 1)
+				numLb.Text = string.format(
+					"<font color=\"%s\">%dHP</font> | <font color=\"%s\">%dSP</font>",
+					hpHex, hp, SP_BLUE_HEX, sp
+				)
+			end
+		end
+	end
+
+	local function bindPlayerHp(p)
+		if not p then return end
+		local isSelf = (p == player)
+		if hpConns[p.UserId] then
+			for _, c in ipairs(hpConns[p.UserId]) do pcall(function() c:Disconnect() end) end
+		end
+		hpConns[p.UserId] = {}
+
+		local function shouldShow()
+			return isSelf and Hub.State.selfHpEspEnabled or ((not isSelf) and Hub.State.hpEspEnabled)
+		end
+
+		local function hookChar(char)
+			if not char then return end
+			clearHpEspOnChar(char, nil, isSelf)
+			if not shouldShow() then return end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				updateCharHpGui(p, char, isSelf)
+				table.insert(hpConns[p.UserId], hum.HealthChanged:Connect(function()
+					if shouldShow() and p.Parent then
+						updateCharHpGui(p, char, isSelf)
+					else
+						clearHpEspOnChar(char, nil, isSelf)
+					end
+				end))
+				table.insert(hpConns[p.UserId], hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+					if shouldShow() and p.Parent then
+						updateCharHpGui(p, char, isSelf)
+					end
+				end))
+			end
+			table.insert(hpConns[p.UserId], char.ChildAdded:Connect(function(child)
+				if child:IsA("Humanoid") and shouldShow() and p.Parent then
+					updateCharHpGui(p, char, isSelf)
+					table.insert(hpConns[p.UserId], child.HealthChanged:Connect(function()
+						if shouldShow() and p.Parent then
+							updateCharHpGui(p, char, isSelf)
+						end
+					end))
+					table.insert(hpConns[p.UserId], child:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+						if shouldShow() and p.Parent then
+							updateCharHpGui(p, char, isSelf)
+						end
+					end))
+				end
+			end))
+		end
+
+		if p.Character then hookChar(p.Character) end
+		table.insert(hpConns[p.UserId], p.CharacterAdded:Connect(hookChar))
+	end
+
+	function Hub:UpdateHpESP()
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p == player then
+				if self.State.selfHpEspEnabled then
+					if not hpConns[p.UserId] then bindPlayerHp(p) end
+					if p.Character then updateCharHpGui(p, p.Character, true) end
+				else
+					clearHpEspOnChar(p.Character, p.UserId, true)
+				end
+			else
+				if self.State.hpEspEnabled then
+					if not hpConns[p.UserId] then bindPlayerHp(p) end
+					if p.Character then updateCharHpGui(p, p.Character, false) end
+				else
+					clearHpEspOnChar(p.Character, p.UserId, false)
+				end
+			end
+		end
+	end
+
 	local function clearEspOnChar(char)
 		if not char then return end
 		local h = char:FindFirstChild("H_HUB_ESP"); if h then h:Destroy() end
@@ -954,21 +1220,53 @@ do
 
 	function Hub:UpdateESP()
 		for _, p in ipairs(Players:GetPlayers()) do if p.Character then clearEspOnChar(p.Character) end end
-		if not self.State.espEnabled then return end
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= player and p.Character then
-				local head = p.Character:FindFirstChild("Head")
-				if head and not head:FindFirstChild("H_HUB_NameESP") then
-					local bb = Instance.new("BillboardGui"); bb.Name = "H_HUB_NameESP"; bb.Adornee = head; bb.Size = UDim2.fromOffset(150, 30); bb.StudsOffset = Vector3.new(0, 2.5, 0); bb.AlwaysOnTop = true
-					local lb = Instance.new("TextLabel"); lb.Size = UDim2.fromScale(1, 1); lb.BackgroundTransparency = 1; lb.Text = p.DisplayName .. " (@" .. p.Name .. ")"; lb.TextColor3 = self.EspColor; lb.TextStrokeTransparency = 0; lb.TextStrokeColor3 = Color3.new(0, 0, 0); lb.TextScaled = true; lb.Font = self.Font; lb.Parent = bb
-					bb.Parent = head
-				end
-				if not p.Character:FindFirstChild("H_HUB_ESP") then
-					local hl = Instance.new("Highlight"); hl.Name = "H_HUB_ESP"; hl.Adornee = p.Character; hl.FillTransparency = 0.5; hl.OutlineColor = Color3.new(1, 1, 1); hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillColor = self.EspColor; hl.Parent = p.Character
+		if self.State.espEnabled then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= player and p.Character then
+					local head = p.Character:FindFirstChild("Head")
+					if head and not head:FindFirstChild("H_HUB_NameESP") then
+						local bb = Instance.new("BillboardGui"); bb.Name = "H_HUB_NameESP"; bb.Adornee = head; bb.Size = UDim2.fromOffset(150, 30); bb.StudsOffset = Vector3.new(0, 2.5, 0); bb.AlwaysOnTop = true
+						local lb = Instance.new("TextLabel"); lb.Size = UDim2.fromScale(1, 1); lb.BackgroundTransparency = 1; lb.Text = p.DisplayName .. " (@" .. p.Name .. ")"; lb.TextColor3 = self.EspColor; lb.TextStrokeTransparency = 0; lb.TextStrokeColor3 = Color3.new(0, 0, 0); lb.TextScaled = true; lb.Font = self.Font; lb.Parent = bb
+						bb.Parent = head
+					end
+					if not p.Character:FindFirstChild("H_HUB_ESP") then
+						local hl = Instance.new("Highlight"); hl.Name = "H_HUB_ESP"; hl.Adornee = p.Character; hl.FillTransparency = 0.5; hl.OutlineColor = Color3.new(1, 1, 1); hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillColor = self.EspColor; hl.Parent = p.Character
+					end
 				end
 			end
 		end
+		self:UpdateHpESP()
 	end
+
+	-- Đăng ký theo dõi HP + SP (cả người chơi khác lẫn chính mình)
+	for _, p in ipairs(Players:GetPlayers()) do
+		bindPlayerHp(p)
+	end
+	Hub:AddConn("HpPlayerAdded", Players.PlayerAdded:Connect(function(p)
+		bindPlayerHp(p)
+		task.defer(function()
+			if p.Character then
+				if p == player and Hub.State.selfHpEspEnabled then
+					updateCharHpGui(p, p.Character, true)
+				elseif p ~= player and Hub.State.hpEspEnabled then
+					updateCharHpGui(p, p.Character, false)
+				end
+			end
+		end)
+	end))
+	Hub:AddConn("HpPlayerRemoving", Players.PlayerRemoving:Connect(function(p)
+		if p then
+			clearHpEspOnChar(p.Character, p.UserId, p == player)
+		end
+	end))
+	Hub:AddTask("HpSyncLoop", task.spawn(function()
+		while true do
+			task.wait(0.35)
+			if Hub.State.hpEspEnabled or Hub.State.selfHpEspEnabled then
+				pcall(function() Hub:UpdateHpESP() end)
+			end
+		end
+	end))
 
 	Hub:AddTask("AutoTPTask", task.spawn(function()
 		while true do
@@ -994,6 +1292,13 @@ do
 	Hub:AddConn("CharRespawnSync", player.CharacterAdded:Connect(function(newChar)
 		origHip = nil
 		if Hub.State.autoRollEnabled then Hub:StopAutoRoll() end
+		if Hub.State.selfHpEspEnabled then
+			task.defer(function()
+				if Hub.State.selfHpEspEnabled and player.Character == newChar then
+					updateCharHpGui(player, newChar, true)
+				end
+			end)
+		end
 		if Hub.State.flyEnabled and isUnlockedForOtherGame() then
 			task.defer(function()
 				if Hub.State.flyEnabled and player.Character == newChar then Hub:ToggleFly(true) end
@@ -1006,6 +1311,11 @@ do
 	function Hub:CleanupAll()
 		self.State.hitboxShowEnabled = false
 		self.State.hitboxExpandEnabled = false
+		self.State.hpEspEnabled = false
+		self.State.selfHpEspEnabled = false
+		for _, p in ipairs(Players:GetPlayers()) do
+			clearHpEspOnChar(p.Character, p.UserId, p == player)
+		end
 		self:RestoreHitboxes()
 		for k, c in pairs(self.Connections) do pcall(function() c:Disconnect() end); self.Connections[k] = nil end
 		for k, t in pairs(self.Tasks) do pcall(function() task.cancel(t) end); self.Tasks[k] = nil end
@@ -1023,7 +1333,7 @@ end
 -- KHỐI 5: GIAO DIỆN CHÍNH & CÁC TAB
 -- ==========================================
 do
-	-- Vị trí nút UI HUB: mặc định (0, 14, 0, 56), giữ nguyên vị trí sau khi người dùng kéo
+	local guiAlive = true
 	local defaultOpenPos = UDim2.new(0, 14, 0, 56)
 	local savedOpenPos = nil
 	local pinnedFloats = {}
@@ -1043,8 +1353,8 @@ do
 	Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 8)
 	local oStroke = Instance.new("UIStroke"); oStroke.Thickness = 1.8; oStroke.Color = Color3.fromRGB(95, 95, 255); oStroke.Parent = openBtn
 
-	-- Sắp xếp các nút tách riêng (+) ngay dưới nút UI HUB
 	local function layoutPinnedFloats()
+		if not guiAlive then return end
 		local basePos = savedOpenPos or openBtn.Position or defaultOpenPos
 		local idx = 0
 		for _, fb in ipairs(pinnedFloats) do
@@ -1085,6 +1395,15 @@ do
 		else
 			self:DelConn("FPSLoop")
 		end
+	end
+
+	local boardSizes = {
+		small = Vector2.new(350, 290),
+		medium = Vector2.new(420, 350),
+		large = Vector2.new(515, 425)
+	}
+	local function getBoardSize()
+		return boardSizes[Hub.Config.uiScale] or boardSizes.medium
 	end
 
 	local mainFrame = Instance.new("Frame")
@@ -1364,7 +1683,7 @@ do
 		bindTap(arrBtn, function() pop.Visible = not pop.Visible end)
 	end
 
-	-- Tab Main (Khóa Nhảy cao & Bay ở game hiện tại; mở khi sang game khác)
+	-- Tab Main
 	do
 		local mt = Hub.Tabs.Main
 		local origWalk, origJump, origUseJump = 16, 50, false
@@ -1483,6 +1802,8 @@ do
 	do
 		local et = Hub.Tabs.ESP
 		addToggleRow(et, "espBtn", Hub.State.espEnabled, function(v, s) Hub.State.espEnabled = v; if s then s(v) end; Hub:UpdateESP() end, true)
+		addToggleRow(et, "hpEspBtn", Hub.State.hpEspEnabled, function(v, s) Hub.State.hpEspEnabled = v; if s then s(v) end; Hub:UpdateHpESP() end, true)
+		addToggleRow(et, "selfHpEspBtn", Hub.State.selfHpEspEnabled, function(v, s) Hub.State.selfHpEspEnabled = v; if s then s(v) end; Hub:UpdateHpESP() end, true)
 		addToggleRow(et, "fpsBtn", Hub.State.fpsEnabled, function(v, s) Hub:ToggleFPS(v); if s then s(v) end end, true)
 		addLabelRow(et, "espColorLabel")
 		addPaletteRow(et, {Color3.fromRGB(255, 50, 50), Color3.fromRGB(50, 255, 50), Color3.fromRGB(50, 150, 255), Color3.fromRGB(255, 255, 50), Color3.fromRGB(255, 50, 255), Color3.fromRGB(255, 255, 255)}, function(c) Hub.EspColor = c; Hub:UpdateESP() end)
@@ -1518,6 +1839,39 @@ do
 	-- Tab Misc
 	do
 		local msc = Hub.Tabs.Misc
+		addLabelRow(msc, "uiSizeLabel")
+		local sizeFrame = Instance.new("Frame"); sizeFrame.Size = UDim2.new(1, 0, 0, 30); sizeFrame.BackgroundTransparency = 1; sizeFrame.Active = false; sizeFrame.Parent = msc
+		local bSmall = Instance.new("TextButton"); bSmall.Size = UDim2.new(.31, 0, 1, 0); bSmall.Position = UDim2.new(0, 0, 0, 0); bSmall.BackgroundColor3 = Hub.ThemeColor; bSmall.TextColor3 = Hub.TextColor; bSmall.Font = Hub.Font; bSmall.TextSize = 11; bSmall.Parent = sizeFrame
+		local bMed = bSmall:Clone(); bMed.Position = UDim2.new(.345, 0, 0, 0); bMed.Parent = sizeFrame
+		local bLarge = bSmall:Clone(); bLarge.Position = UDim2.new(.69, 0, 0, 0); bLarge.Parent = sizeFrame
+		for _, b in ipairs({bSmall, bMed, bLarge}) do table.insert(Hub.TextElements, b); Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6) end
+
+		local function applyBoardSize(scaleKey, animate)
+			Hub.Config.uiScale = scaleKey
+			local sz = getBoardSize()
+			local targetPos = UDim2.new(0.5, -sz.X * 0.5, 0.5, -sz.Y * 0.5)
+			local targetSize = UDim2.fromOffset(sz.X, sz.Y)
+			if mainFrame.Visible then
+				if animate then
+					TweenService:Create(mainFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = targetSize, Position = targetPos}):Play()
+				else
+					mainFrame.Size = targetSize
+					mainFrame.Position = targetPos
+				end
+			end
+			bSmall.BackgroundColor3 = (scaleKey == "small") and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
+			bMed.BackgroundColor3 = (scaleKey == "medium") and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
+			bLarge.BackgroundColor3 = (scaleKey == "large") and Color3.fromRGB(45, 160, 85) or Hub.ThemeColor
+		end
+		bindTap(bSmall, function() applyBoardSize("small", true) end)
+		bindTap(bMed, function() applyBoardSize("medium", true) end)
+		bindTap(bLarge, function() applyBoardSize("large", true) end)
+		table.insert(Hub.RefreshFuncs, function()
+			local t = Hub.Translations[Hub.Lang]
+			bSmall.Text = t.uiSizeSmall; bMed.Text = t.uiSizeMedium; bLarge.Text = t.uiSizeLarge
+			applyBoardSize(Hub.Config.uiScale, false)
+		end)
+
 		addLabelRow(msc, "boardColorLabel")
 		addPaletteRow(msc, {Color3.fromRGB(20, 20, 25), Color3.fromRGB(40, 20, 20), Color3.fromRGB(20, 40, 20), Color3.fromRGB(20, 25, 40), Color3.fromRGB(40, 30, 20)}, function(base)
 			local r, g, b = base.R * 255, base.G * 255, base.B * 255
@@ -1532,6 +1886,7 @@ do
 		addPaletteRow(msc, {Color3.fromRGB(35, 35, 45), Color3.fromRGB(50, 40, 80), Color3.fromRGB(30, 60, 90), Color3.fromRGB(70, 30, 40), Color3.fromRGB(30, 70, 50)}, function(col)
 			Hub.ThemeColor = col
 			for _, btn in ipairs(Hub.ThemeButtons) do if btn and btn.Parent and not btn:GetAttribute("IsOnState") then btn.BackgroundColor3 = col end end
+			applyBoardSize(Hub.Config.uiScale, false)
 		end)
 
 		addLabelRow(msc, "textLabel")
@@ -1549,12 +1904,16 @@ do
 		local bVi = bEn:Clone(); bVi.Position = UDim2.new(.52, 0, 0, 0); bVi.Text = "Tiếng Việt"; bVi.Parent = lFrame
 		for _, b in ipairs({bEn, bVi}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b); Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6) end
 
+		addInputRow(msc, "targetPlayersLabel", Hub.Config.targetServerPlayers, function(v)
+			Hub.Config.targetServerPlayers = math.max(1, math.floor(v))
+		end, 1, 500)
+
 		local sFrame = Instance.new("Frame"); sFrame.Size = UDim2.new(1, 0, 0, 32); sFrame.BackgroundTransparency = 1; sFrame.Active = false; sFrame.Parent = msc
 		local bRej = bEn:Clone(); bRej.Size = UDim2.new(.48, 0, 1, 0); bRej.Position = UDim2.new(); bRej.Parent = sFrame
 		local bHop = bVi:Clone(); bHop.Size = UDim2.new(.48, 0, 1, 0); bHop.Position = UDim2.new(.52, 0, 0, 0); bHop.Parent = sFrame
 		for _, b in ipairs({bRej, bHop}) do table.insert(Hub.ThemeButtons, b); table.insert(Hub.TextElements, b) end
 		bindTap(bRej, function() Hub:Rejoin() end)
-		bindTap(bHop, function() Hub:ServerHop() end)
+		bindTap(bHop, function() Hub:ServerHop(Hub.Config.targetServerPlayers) end)
 
 		local function refreshLang()
 			local t = Hub.Translations[Hub.Lang]
@@ -1673,49 +2032,57 @@ do
 	sidebar.CanvasSize = UDim2.new(0, 0, 0, yPos + 10)
 
 	-- Thu phóng & Đóng
-	local curTween, animUnlockTask = nil, nil
-	local function setAnimGuard(duration)
-		if animUnlockTask then pcall(function() task.cancel(animUnlockTask) end) end
-		animUnlockTask = task.delay(duration + 0.08, function()
-			animUnlockTask = nil
-		end)
+	local curTween, tweenToken = nil, 0
+	local function cancelActiveTween()
+		tweenToken += 1
+		if curTween then
+			pcall(function() curTween:Cancel() end)
+			curTween = nil
+		end
 	end
 
 	local function openMainUI()
-		if animUnlockTask or mainFrame.Visible then return end
-		setAnimGuard(0.35)
-		if curTween then curTween:Cancel() end
+		if not guiAlive or mainFrame.Visible then return end
+		cancelActiveTween()
+		local myToken = tweenToken
 		if openBtn.Visible then
 			savedOpenPos = openBtn.Position
 		end
 		openBtn.Visible = false
-		mainFrame.Position = UDim2.new(0.5, -210, 0.5, -175)
+		local sz = getBoardSize()
+		mainFrame.Position = UDim2.new(0.5, -sz.X * 0.5, 0.5, -sz.Y * 0.5)
 		mainFrame.Size = UDim2.fromOffset(1, 1)
 		mainFrame.Visible = true
-		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(420, 350)})
+		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(sz.X, sz.Y)})
+		curTween.Completed:Connect(function(state)
+			if not guiAlive or tweenToken ~= myToken then return end
+			if state == Enum.PlaybackState.Completed then
+				mainFrame.Size = UDim2.fromOffset(sz.X, sz.Y)
+			end
+		end)
 		curTween:Play()
 	end
 
 	local function minimizeMainUI()
-		if animUnlockTask or not mainFrame.Visible then return end
-		setAnimGuard(0.56)
-		if curTween then curTween:Cancel() end
-		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.fromOffset(1, 1)})
-		curTween:Play()
-		curTween.Completed:Connect(function()
-			if not mainFrame.Parent then return end
-			mainFrame.Visible = false
-			openBtn.Position = savedOpenPos or defaultOpenPos
-			openBtn.Visible = true
-			openBtn.Size = UDim2.fromOffset(1, 1)
-			curTween = TweenService:Create(openBtn, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(72, 30)})
-			curTween:Play()
-			layoutPinnedFloats()
+		if not guiAlive or not mainFrame.Visible then return end
+		cancelActiveTween()
+		local myToken = tweenToken
+		curTween = TweenService:Create(mainFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = UDim2.fromOffset(1, 1)})
+		curTween.Completed:Connect(function(state)
+			if not guiAlive or tweenToken ~= myToken then return end
+			if state == Enum.PlaybackState.Completed then
+				mainFrame.Visible = false
+				openBtn.Position = savedOpenPos or defaultOpenPos
+				openBtn.Size = UDim2.fromOffset(72, 30)
+				openBtn.Visible = true
+				layoutPinnedFloats()
+			end
 		end)
+		curTween:Play()
 	end
 
 	makeDraggable(openBtn, function()
-		if openBtn.Visible and not mainFrame.Visible then
+		if guiAlive and openBtn.Visible and not mainFrame.Visible then
 			openMainUI()
 		end
 	end, function(newPos)
@@ -1726,26 +2093,31 @@ do
 	bindTap(minBtn, minimizeMainUI)
 
 	bindTap(closeBtn, function()
-		if curTween then curTween:Cancel() end
-		if animUnlockTask then pcall(function() task.cancel(animUnlockTask) end) end
+		guiAlive = false
+		cancelActiveTween()
 		Hub:StopAutoRoll()
 		if Hub.SetSpectate then Hub.SetSpectate(false) end
 		Hub:ToggleHideMap(false)
 		Hub:ToggleMute(false)
 		Hub:ToggleFixLag(false)
 		Hub:CleanupAll()
+		for _, fb in ipairs(pinnedFloats) do
+			if fb then pcall(function() fb:Destroy() end) end
+		end
 		pcall(function() screenGui:Destroy() end)
 	end)
 
 	Hub.RefreshLang()
-	mainFrame.Position = UDim2.new(0.5, -210, 0.5, -175)
+	local initSz = getBoardSize()
+	mainFrame.Position = UDim2.new(0.5, -initSz.X * 0.5, 0.5, -initSz.Y * 0.5)
 	mainFrame.Size = UDim2.fromOffset(1, 1)
 	mainFrame.Visible = true
-	setAnimGuard(0.42)
+	cancelActiveTween()
+	local bootToken = tweenToken
 	task.defer(function()
 		task.wait(0.05)
-		if mainFrame and mainFrame.Parent then
-			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(420, 350)})
+		if guiAlive and tweenToken == bootToken and mainFrame and mainFrame.Parent then
+			curTween = TweenService:Create(mainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.fromOffset(initSz.X, initSz.Y)})
 			curTween:Play()
 		end
 	end)
